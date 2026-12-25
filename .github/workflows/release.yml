@@ -100,15 +100,15 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             ref_name="${GITHUB_REF_NAME}"
-            if [[ "$ref_name" =~ ^v([0-9]+\\.[0-9]+\\.[0-9]+)([-+].*)?$ ]]; then
+            if [[ "$ref_name" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+].*)?$ ]]; then
               version="${BASH_REMATCH[1]}"
             else
               echo "ERROR: release tag must start with vMAJOR.MINOR.PATCH: $ref_name" >&2
               exit 1
             fi
           else
-            version="$(git describe --tags --exact-match HEAD 2>/dev/null | sed -E 's/^v([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/' || true)"
-            if [[ ! "$version" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+            version="$(git describe --tags --exact-match HEAD 2>/dev/null | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\\1/' || true)"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               version="0.5.26"
             fi
           fi
