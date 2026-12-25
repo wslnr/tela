@@ -613,7 +613,9 @@ void run_clips(const RenderCli& cli) {
   if (is_image_out && est_frames > 1)
     throw std::runtime_error("image output " + cli.output.string() + " requires --frames 1");
   const int max_clip_frames = cli.spec.frames > 0 ? cli.spec.frames + 32 : 0;
-  const double clip_target_fps = is_upscaler ? 0.0 : 24.0;
+  const bool is_viggle_remake =
+      ascii_lower(parse::utf8_from_path(pre_target.parsed.preset.stem())) == "viggle-remake";
+  const double clip_target_fps = (is_upscaler || is_viggle_remake) ? 0.0 : 24.0;
 
   const std::string eff_name = cli.has_name ? cli.name : output_name::default_template();
   const output_name::Spec out_spec{cli.output, eff_name, {}, is_batch, output_name::overwrite_enabled()};
