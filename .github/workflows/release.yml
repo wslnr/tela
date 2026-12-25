@@ -55,20 +55,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-            os_label: linux-x86_64
-            cuda_tag: cu134
-            cuda_ver: "13.4"
-            cuda_pkg: "13-4"
-            cuda_major: "13"
-            l2_hints: "true"
-          - runner: ubuntu-22.04
-            os_label: linux-x86_64
-            cuda_tag: cu128
-            cuda_ver: "12.8"
-            cuda_pkg: "12-8"
-            cuda_major: "12"
-            l2_hints: "false"
           - runner: windows-2022
             os_label: windows-x86_64
             cuda_tag: cu134
@@ -79,16 +65,6 @@ jobs:
             win_installer_args: "-s nvcc_13.4 crt_13.4 nvvm_13.4 cudart_13.4 cublas_13.4 cublas_dev_13.4 nvml_dev_13.4"
             win_dll_subdir: 'bin\x64'
             l2_hints: "true"
-          - runner: windows-2022
-            os_label: windows-x86_64
-            cuda_tag: cu128
-            cuda_ver: "12.8"
-            cuda_major: "12"
-            cuda_env_suffix: "V12_8"
-            win_installer_url: "https://developer.download.nvidia.com/compute/cuda/12.8.1/network_installers/cuda_12.8.1_windows_network.exe"
-            win_installer_args: "-s nvcc_12.8 cudart_12.8 cublas_12.8 cublas_dev_12.8 nvml_dev_12.8"
-            win_dll_subdir: "bin"
-            l2_hints: "false"
 
     steps:
       - name: Checkout
@@ -386,15 +362,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Add legacy unsuffixed aliases & generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt
         shell: bash
         run: |
           set -euo pipefail
           cd release-assets
-          cp tela-linux-x86_64-cu128.tar.gz tela-linux-x86_64.tar.gz
-          cp tela-windows-x86_64-cu128.zip tela-windows-x86_64.zip
-          cp libtela_w4a4-linux-x86_64-cu128.so libtela_w4a4-linux-x86_64.so
-          cp tela_w4a4-windows-x86_64-cu128.dll tela_w4a4-windows-x86_64.dll
           LC_ALL=C sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -411,9 +383,8 @@ jobs:
           files: release-assets/*
           generate_release_notes: true
           body: |
-            ### CUDA Builds
+            ### Windows CUDA Build
 
-            - **`cu134` (recommended, NVIDIA driver CUDA 13.0+ / R580+):** `tela-linux-x86_64-cu134.tar.gz` and `tela-windows-x86_64-cu134.zip` — built with CUDA 13.4 (`L2::cache_hint` enabled).
-            - **`cu128` (fallback, NVIDIA driver CUDA 12.8+ / R570+):** `tela-linux-x86_64-cu128.tar.gz` and `tela-windows-x86_64-cu128.zip`. Unsuffixed legacy archives (`tela-linux-x86_64.tar.gz`, `tela-windows-x86_64.zip`) alias `cu128` for backwards compatibility.
+            - **`cu134` (NVIDIA driver CUDA 13.0+ / R580+):** `tela-windows-x86_64-cu134.zip` — built with CUDA 13.4 (`L2::cache_hint` enabled).
 
-            `install.sh` and `install.ps1` inspect `nvidia-smi` and select `cu134` or `cu128` automatically (override with `TELA_CUDA=cu134|cu128`).
+            This release contains only the Windows x86_64 CUDA 13.4 build.
