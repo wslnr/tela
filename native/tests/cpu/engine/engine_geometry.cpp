@@ -100,6 +100,12 @@ int main() {
                          rg.sheets[0].vision_width == 0 && rg.sheets[1].width == 480 && rg.sheets[1].height == 704,
                      "remake sheet short-edge scaling with zero vision dims");
 
+      tela_inputs r_30 = r_in;
+      r_30.guide_fps = 30.f;
+      const engine::Geometry rg30 = engine::geometry(r_30, rs);
+      check::require(rg30.is_remake && rg30.frames == 90 && rg30.guides.size() == 1,
+                     "remake accepts a native 30 FPS guide without changing its frame geometry");
+
       tela_inputs r_736 = r_in;
       r_736.width = 1280, r_736.height = 736;
       const engine::Geometry rg736 = engine::geometry(r_736, rs);
