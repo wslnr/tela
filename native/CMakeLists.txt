@@ -581,6 +581,7 @@ endif()
 
 add_library(tela_cli_support STATIC
   apps/tela/decode.cpp
+  apps/tela/frame_output.cpp
   apps/tela/render_spec.cpp
   apps/tela/shots.cpp
   apps/tela/pull.cpp
