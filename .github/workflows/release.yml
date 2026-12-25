@@ -94,6 +94,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Resolve Tela release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            ref_name="${GITHUB_REF_NAME}"
+            if [[ "$ref_name" =~ ^v([0-9]+\\.[0-9]+\\.[0-9]+)([-+].*)?$ ]]; then
+              version="${BASH_REMATCH[1]}"
+            else
+              echo "ERROR: release tag must start with vMAJOR.MINOR.PATCH: $ref_name" >&2
+              exit 1
+            fi
+          else
+            version="$(git describe --tags --exact-match HEAD 2>/dev/null | sed -E 's/^v([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/' || true)"
+            if [[ ! "$version" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+              version="0.5.26"
+            fi
+          fi
+          echo "TELA_VERSION_OVERRIDE=$version" >> "$GITHUB_ENV"
+          echo "Building Tela version $version"
+
       - name: Install Linux toolchain (g++-13, Ninja, CMake, CUDA ${{ matrix.cuda_ver }})
         if: runner.os == 'Linux'
         shell: bash
@@ -242,6 +263,7 @@ jobs:
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
             -DTELA_WARNINGS_AS_ERRORS=ON \
+            -DTELA_VERSION_OVERRIDE="$TELA_VERSION_OVERRIDE" \
             -DTELA_TESTS="$BUILD_TESTS" \
             ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"}
 
@@ -291,6 +313,12 @@ jobs:
             test -s "$f" || { echo "ERROR: missing compliance file $f" >&2; exit 1; }
           done
           env -u LD_LIBRARY_PATH ./stage/bin/tela --help 2>&1 | grep -qi "usage:"
+          version_out="$(env -u LD_LIBRARY_PATH ./stage/bin/tela --version 2>&1)"
+          expected_version="sfumato tela ${TELA_VERSION_OVERRIDE} (abi v5)"
+          if [[ "$version_out" != "$expected_version" ]]; then
+            echo "ERROR: expected '$expected_version', got '$version_out'" >&2
+            exit 1
+          fi
           ldd ./stage/bin/tela
           if ldd ./stage/bin/tela | grep -E "not found|/usr/local/cuda|$RUNNER_TEMP"; then
             echo "ERROR: tela binary leaks host/build libs or has unresolved shared libraries" >&2
@@ -349,6 +377,11 @@ jobs:
           }
           $helpOut = (& .\stage\bin\tela.exe --help 2>&1 | Out-String)
           if ($helpOut -notmatch "usage:") { throw "tela.exe --help did not print usage" }
+          $versionOut = (& .\\stage\\bin\\tela.exe --version 2>&1 | Out-String).Trim()
+          $expectedVersion = "sfumato tela $env:TELA_VERSION_OVERRIDE (abi v5)"
+          if ($versionOut -ne $expectedVersion) {
+            throw "Expected '$expectedVersion' from tela.exe --version, got '$versionOut'"
+          }
           $doctorJson = (& .\stage\bin\tela.exe doctor --json 2>$null | Out-String)
           $global:LASTEXITCODE = 0
           Write-Host $doctorJson
