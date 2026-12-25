@@ -24,7 +24,9 @@ extern "C" {
 #  endif
 #endif
 
-#define TELA_VERSION "0.5.26"
+#ifndef TELA_VERSION
+#  define TELA_VERSION "0.5.26"
+#endif
 #define TELA_ABI_VERSION 5u
 
 typedef struct tela_engine tela_engine;
