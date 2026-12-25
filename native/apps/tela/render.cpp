@@ -613,6 +613,7 @@ void run_clips(const RenderCli& cli) {
   if (is_image_out && est_frames > 1)
     throw std::runtime_error("image output " + cli.output.string() + " requires --frames 1");
   const int max_clip_frames = cli.spec.frames > 0 ? cli.spec.frames + 32 : 0;
+  // This preset consumes the source frame sequence as guide frames; do not resample its cadence.
   const bool is_viggle_remake =
       ascii_lower(parse::utf8_from_path(pre_target.parsed.preset.stem())) == "viggle-remake";
   const double clip_target_fps = (is_upscaler || is_viggle_remake) ? 0.0 : 24.0;
