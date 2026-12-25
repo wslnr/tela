@@ -1,10 +1,12 @@
 #include "frame_output.h"
 
 #include "engine/media.h"
+#include "core/os.h"
 
 #include <cmath>
 #include <cstdint>
-#include <fstream>
+#include <cstdio>
+#include <memory>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -60,17 +62,17 @@ void write_frame_sequence(const tela_outputs& outputs, const fs::path& directory
     manifest << "    \"" << filename << "\"" << (i + 1 == outputs.frame_count ? "\n" : ",\n");
   }
   manifest << "  ]\n}\n";
-  {
-    std::ofstream out(staging / "manifest.json", std::ios::binary | std::ios::trunc);
-    if (!out) throw std::runtime_error("cannot create frame output manifest");
-    const std::string data = manifest.str();
-    out.write(data.data(), static_cast<std::streamsize>(data.size()));
-    out.close();
-    if (!out) throw std::runtime_error("cannot write frame output manifest");
-  }
+  const fs::path manifest_path = staging / "manifest.json";
+  std::FILE* raw = os::open_file_write(manifest_path);
+  if (!raw) throw std::runtime_error("cannot create frame output manifest");
+  std::unique_ptr<std::FILE, decltype(&std::fclose)> out(raw, &std::fclose);
+  const std::string data = manifest.str();
+  if (std::fwrite(data.data(), 1, data.size(), out.get()) != data.size() || std::fflush(out.get()) != 0)
+    throw std::runtime_error("cannot write frame output manifest");
+  os::sync_file(out.get(), manifest_path);
+  if (std::fclose(out.release()) != 0) throw std::runtime_error("cannot close frame output manifest");
 
-  fs::rename(staging, directory, ec);
-  if (ec) throw std::runtime_error("cannot publish frame output directory: " + ec.message());
+  os::atomic_replace(staging, directory);
   cleanup.committed = true;
 }
 
