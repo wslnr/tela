@@ -232,7 +232,9 @@ Geometry geometry(const tela_inputs& in, const PackSettings& settings, const Key
       refuse(label + " is :prompt, but remake runs the text encoder without vision embeddings and needs VAE latents");
     if (guides[i].frames < 5 || std::min(guides[i].width, guides[i].height) <= 0)
       refuse(label + " needs at least 5 frames of a positive size");
-    if (std::abs(guides[i].fps - k_fps) > 1e-3)
+    if (!std::isfinite(guides[i].fps) || guides[i].fps <= 0.f)
+      refuse(label + " must have a positive finite frame rate");
+    if (!settings.is_remake && std::abs(guides[i].fps - k_fps) > 1e-3)
       refuse(label + " is " + std::to_string(guides[i].fps) + " fps, the engine renders at 24");
     if (!std::isfinite(guides[i].megapixels) || guides[i].megapixels < 0)
       refuse(label + " megapixels must be non-negative");
