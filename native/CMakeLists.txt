@@ -23,6 +23,22 @@ endif()
 
 project(tela LANGUAGES C CXX CUDA)
 
+# Keep the CLI, shared library, and installed headers on the same release version.
+# Release builds pass TELA_VERSION_OVERRIDE from the Git tag.
+set(TELA_VERSION_OVERRIDE "" CACHE STRING "Tela version embedded in built binaries")
+if(TELA_VERSION_OVERRIDE)
+  set(TELA_VERSION_STRING "${TELA_VERSION_OVERRIDE}")
+elseif(DEFINED ENV{GITHUB_REF_NAME} AND "$ENV{GITHUB_REF_NAME}" MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)")
+  set(TELA_VERSION_STRING "${CMAKE_MATCH_1}")
+else()
+  set(TELA_VERSION_STRING "0.5.26")
+endif()
+if(NOT TELA_VERSION_STRING MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "Invalid TELA_VERSION_STRING: '${TELA_VERSION_STRING}'")
+endif()
+add_compile_definitions(TELA_VERSION="${TELA_VERSION_STRING}")
+message(STATUS "Tela version: ${TELA_VERSION_STRING}")
+
 option(TELA_TESTS "Build the tests" ON)
 option(TELA_ROOFLINE_BENCH "Build GPU roofline benchmark CLI" ON)
 option(TELA_WARNINGS_AS_ERRORS "Treat compiler warnings as errors on tela targets" OFF)
