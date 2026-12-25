@@ -234,6 +234,7 @@ Geometry geometry(const tela_inputs& in, const PackSettings& settings, const Key
       refuse(label + " needs at least 5 frames of a positive size");
     if (!std::isfinite(guides[i].fps) || guides[i].fps <= 0.f)
       refuse(label + " must have a positive finite frame rate");
+    // Remake preserves guide cadence; H3's internal audio geometry still uses its fixed 24 FPS clock.
     if (!settings.is_remake && std::abs(guides[i].fps - k_fps) > 1e-3)
       refuse(label + " is " + std::to_string(guides[i].fps) + " fps, the engine renders at 24");
     if (!std::isfinite(guides[i].megapixels) || guides[i].megapixels < 0)
