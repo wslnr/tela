@@ -839,7 +839,11 @@ void run_clips(const RenderCli& cli) {
               "render produced latents without decoded frames; pass -o <path.safetensors> or remove --decode=off");
         if (is_frames_out) {
           std::error_code remove_ec;
-          fs::remove(dst, remove_ec);  // release the exclusive placeholder reserved by output_name
+          if (output_name::overwrite_enabled()) {
+            fs::remove_all(dst, remove_ec);  // replace an existing frame-sequence directory when overwrite is enabled
+          } else {
+            fs::remove(dst, remove_ec);  // release the exclusive placeholder reserved by output_name
+          }
           if (remove_ec) throw std::runtime_error("cannot prepare frame output path: " + dst.string());
           write_frame_sequence(out, dst, fps);
           reserved->commit();
