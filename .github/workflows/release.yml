@@ -107,7 +107,7 @@ jobs:
               exit 1
             fi
           else
-            version="$(git describe --tags --exact-match HEAD 2>/dev/null | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\\1/' || true)"
+            version="$(git describe --tags --exact-match HEAD 2>/dev/null | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/' || true)"
             if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               version="0.5.26"
             fi
