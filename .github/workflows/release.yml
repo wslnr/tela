@@ -28,11 +28,10 @@ jobs:
           runs_json="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${{ github.sha }}&status=completed&per_page=10" 2>/dev/null || echo '{"workflow_runs":[]}')"
           for run_id in $(jq -r '.workflow_runs[] | select(.conclusion == "success") | .id' <<< "$runs_json"); do
             jobs_json="$(gh api "repos/${{ github.repository }}/actions/runs/${run_id}/jobs?per_page=100" 2>/dev/null || echo '{"jobs":[]}')"
-            linux_ok="$(jq '[.jobs[] | select((.name | startswith("Linux CPU Tests (GCC 13") and contains("Release")) and .conclusion == "success")] | length' <<< "$jobs_json")"
-            win_ok="$(jq '[.jobs[] | select((.name | startswith("Windows CPU Tests")) and .conclusion == "success")] | length' <<< "$jobs_json")"
+              win_ok="$(jq '[.jobs[] | select((.name | startswith("Windows CPU Tests")) and .conclusion == "success")] | length' <<< "$jobs_json")"
             lint_ok="$(jq '[.jobs[] | select(.name == "Static Lint & Python Tests" and .conclusion == "success")] | length' <<< "$jobs_json")"
-            if [[ "$linux_ok" -ge 1 && "$win_ok" -ge 1 && "$lint_ok" -ge 1 ]]; then
-              echo "Verified green CI run ${run_id} on exact SHA ${{ github.sha }} (Lint + Linux + Windows CPU tests passed)"
+            if [[ "$win_ok" -ge 1 && "$lint_ok" -ge 1 ]]; then
+              echo "Verified green CI run ${run_id} on exact SHA ${{ github.sha }} (Lint + Windows CPU tests passed)"
               ci_verified="true"
               break
             fi
@@ -55,20 +54,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-            os_label: linux-x86_64
-            cuda_tag: cu134
-            cuda_ver: "13.4"
-            cuda_pkg: "13-4"
-            cuda_major: "13"
-            l2_hints: "true"
-          - runner: ubuntu-22.04
-            os_label: linux-x86_64
-            cuda_tag: cu128
-            cuda_ver: "12.8"
-            cuda_pkg: "12-8"
-            cuda_major: "12"
-            l2_hints: "false"
           - runner: windows-2022
             os_label: windows-x86_64
             cuda_tag: cu134
@@ -444,9 +429,7 @@ jobs:
           files: release-assets/*
           generate_release_notes: true
           body: |
-            ### CUDA Builds
+            ### Windows CUDA Builds
 
-            - **`cu134` (recommended, NVIDIA driver CUDA 13.0+ / R580+):** `tela-linux-x86_64-cu134.tar.gz` and `tela-windows-x86_64-cu134.zip` — built with CUDA 13.4 (`L2::cache_hint` enabled).
-            - **`cu128` (fallback, NVIDIA driver CUDA 12.8+ / R570+):** `tela-linux-x86_64-cu128.tar.gz` and `tela-windows-x86_64-cu128.zip`. Unsuffixed legacy archives (`tela-linux-x86_64.tar.gz`, `tela-windows-x86_64.zip`) alias `cu128` for backwards compatibility.
-
-            `install.sh` and `install.ps1` inspect `nvidia-smi` and select `cu134` or `cu128` automatically (override with `TELA_CUDA=cu134|cu128`).
+            - **`cu134` (NVIDIA driver CUDA 13.0+ / R580+):** `tela-windows-x86_64-cu134.zip` — built with CUDA 13.4 (`L2::cache_hint` enabled).
+            - **`cu128` (NVIDIA driver CUDA 12.8+ / R570+):** `tela-windows-x86_64-cu128.zip`.
