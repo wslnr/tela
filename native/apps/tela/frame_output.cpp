@@ -65,7 +65,10 @@ void write_frame_sequence(const tela_outputs& outputs, const fs::path& directory
   const fs::path manifest_path = staging / "manifest.json";
   std::FILE* raw = os::open_file_write(manifest_path);
   if (!raw) throw std::runtime_error("cannot create frame output manifest");
-  std::unique_ptr<std::FILE, decltype(&std::fclose)> out(raw, &std::fclose);
+  struct FileCloser {
+    void operator()(std::FILE* file) const noexcept { std::fclose(file); }
+  };
+  std::unique_ptr<std::FILE, FileCloser> out(raw);
   const std::string data = manifest.str();
   if (std::fwrite(data.data(), 1, data.size(), out.get()) != data.size() || std::fflush(out.get()) != 0)
     throw std::runtime_error("cannot write frame output manifest");
