@@ -4,6 +4,7 @@
 #include "core/safetensors.h"
 #include "engine/media.h"
 #include "engine/options.h"
+#include "frame_output.h"
 #include "tela/engine.h"
 #include "output_name.h"
 #include "preview.h"
@@ -37,6 +38,7 @@ struct RenderCli {
   fs::path output;
   fs::path stop_preview;
   std::string request, name, shots, from;
+  std::string output_format = "media";
   bool has_prompt = false;
   bool has_name = false;
   bool dry_run = false;
@@ -197,6 +199,10 @@ RenderCli parse_args(const std::vector<std::string>& args) {
       cli.stop_preview = parse::path_from_utf8(cur.need(key, eq));
       if (ascii_lower(parse::utf8_from_path(cli.stop_preview.extension())) != ".mp4")
         usage("--stop-preview writes a video preview and needs a .mp4 path");
+    } else if (norm == "output-format") {
+      cli.output_format = ascii_lower(cur.need(key, eq));
+      if (cli.output_format != "media" && cli.output_format != "frames")
+        usage("--output-format must be media or frames");
     } else if (norm == "metadata") {
       try { cli.metadata = parse_metadata_mode(cur.need(key, eq)); }
       catch (const std::exception& e) { usage(e.what()); }
@@ -253,6 +259,13 @@ RenderCli parse_args(const std::vector<std::string>& args) {
   if (cli.spec.width > 0 && cli.spec.height == 0) usage("--width requires --height");
   if (cli.spec.height > 0 && cli.spec.width == 0) usage("--height requires --width");
   if (!cli.request.empty() && cli.output.empty()) usage("--request requires -o <latent.safetensors>");
+  if (cli.output_format == "frames") {
+    if (cli.output.empty()) usage("--output-format frames requires -o <output.frames>");
+    if (ascii_lower(parse::utf8_from_path(cli.output.extension())) != ".frames")
+      usage("--output-format frames requires an output path ending in .frames");
+    if (!cli.request.empty() || !cli.shots.empty())
+      usage("--output-format frames cannot be combined with --request or --shots");
+  }
   if (!cli.shots.empty() && !cli.batch_guides.empty()) usage("--shots cannot be combined with --guides");
   if (!cli.shots.empty() && !cli.request.empty()) usage("--shots cannot be combined with --request");
   if (!cli.from.empty() && !cli.request.empty()) usage("--from cannot be combined with --request");
@@ -577,8 +590,10 @@ void run_clips(const RenderCli& cli) {
 
   const bool is_batch = !cli.batch_guides.empty();
   const std::size_t run_count = is_batch ? cli.batch_guides.size() : 1;
+  const bool is_frames_out = cli.output_format == "frames";
   const bool is_image_out = !cli.output.empty() && is_image_output_ext(cli.output);
   const bool is_latent_out = is_latent_output_ext(cli.output);
+  if (is_frames_out && is_latent_out) throw std::runtime_error("frame output cannot target a safetensors file");
   if (const std::string lkey = active_latent_only_key(cli.spec.options); !lkey.empty() && !is_latent_out)
     throw std::runtime_error("--" + lkey + " outputs latents and requires -o <path.safetensors>");
   validate_stop_preview_cli(cli);
@@ -599,12 +614,14 @@ void run_clips(const RenderCli& cli) {
   if (is_image_out && est_frames > 1)
     throw std::runtime_error("image output " + parse::utf8_from_path(cli.output) + " requires --frames 1");
   const int max_clip_frames = cli.spec.frames > 0 ? cli.spec.frames + 32 : 0;
-  const double clip_target_fps = is_upscaler ? 0.0 : 24.0;
+  const bool is_viggle_remake =
+      ascii_lower(parse::utf8_from_path(pre_target.parsed.preset.stem())) == "viggle-remake";
+  const double clip_target_fps = (is_upscaler || is_viggle_remake) ? 0.0 : 24.0;
 
   const std::string eff_name = cli.has_name ? cli.name : output_name::default_template();
   const output_name::Spec out_spec{cli.output, eff_name, {}, is_batch, output_name::overwrite_enabled()};
   const fs::path planned_out = output_name::preview(out_spec, output_name::Fields{.frames = est_frames});
-  if (output_needs_ffmpeg(planned_out))
+  if (!is_frames_out && output_needs_ffmpeg(planned_out))
     engine::require_media_tool("ffmpeg", cli.output.empty()
                                              ? "output " + parse::utf8_from_path(planned_out.filename())
                                              : "-o " + parse::utf8_from_path(cli.output));
@@ -646,7 +663,7 @@ void run_clips(const RenderCli& cli) {
       is_batch || (cli.refs.guides.size() == 1 && cli.refs.sheets.empty() && cli.refs.audios.empty());
   const bool pre_stream_source =
       pre_probed && pre_probed->spec.supports_streaming_source && !is_image_out && !is_latent_out &&
-      has_single_video_guide;
+      !is_frames_out && has_single_video_guide;
 
   RefBundle init_refs = cli.refs;
   if (is_batch) init_refs.guides = {{cli.batch_guides[0], 0.0, 0}};
@@ -685,10 +702,11 @@ void run_clips(const RenderCli& cli) {
   if (is_image_out && eff_frames > 1)
     throw std::runtime_error("image output " + parse::utf8_from_path(cli.output) + " requires --frames 1");
   const bool can_stream_source =
-      live_spec.supports_streaming_source && !is_image_out && !is_latent_out && has_single_video_guide;
+      live_spec.supports_streaming_source && !is_image_out && !is_latent_out && !is_frames_out &&
+      has_single_video_guide;
   const bool can_stream_sink =
       (live_up_spec ? live_up_spec->supports_streaming_sink : live_spec.supports_streaming_sink) &&
-      !is_image_out && !is_latent_out && remux_src.empty() && eff_frames != 1 && !image_only_model &&
+      !is_image_out && !is_latent_out && !is_frames_out && remux_src.empty() && eff_frames != 1 && !image_only_model &&
       live_spec.supports_video;
 
   LoadedRefs init = init_fut.get();
@@ -845,7 +863,18 @@ void run_clips(const RenderCli& cli) {
         if (!out.frames && !(out.audio && out.audio_samples > 0) && out.latent)
           throw std::runtime_error(
               "render produced latents without decoded frames; pass -o <path.safetensors> or remove --decode=off");
-        if (i + 1 < run_count) {
+        if (is_frames_out) {
+          std::error_code remove_ec;
+          if (output_name::overwrite_enabled()) {
+            fs::remove_all(dst, remove_ec);
+          } else {
+            fs::remove(dst, remove_ec);
+          }
+          if (remove_ec) throw std::runtime_error("cannot prepare frame output path: " + dst.string());
+          write_frame_sequence(out, dst, fps);
+          reserved->commit();
+          if (cli.metadata == MetadataMode::sidecar) write_metadata_sidecar(dst, resolved);
+        } else if (i + 1 < run_count) {
           auto owned = std::make_shared<OwnedOutput>(copy_output(out));
           const engine::VideoEncodeOptions encode = cli.spec.video_encode;
           const MetadataMode meta_mode = cli.metadata;
