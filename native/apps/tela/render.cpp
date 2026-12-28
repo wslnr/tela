@@ -660,7 +660,7 @@ void run_clips(const RenderCli& cli) {
   } cli_ram_guard(pre_target.parsed);
 
   const bool has_single_video_guide =
-      is_batch || (cli.refs.guides.size() == 1 && cli.refs.sheets.empty() && cli.refs.audios.empty());
+      !is_frames_out && (is_batch || (cli.refs.guides.size() == 1 && cli.refs.sheets.empty() && cli.refs.audios.empty()));
   const bool pre_stream_source =
       pre_probed && pre_probed->spec.supports_streaming_source && !is_image_out && !is_latent_out &&
       !is_frames_out && has_single_video_guide;
@@ -702,8 +702,7 @@ void run_clips(const RenderCli& cli) {
   if (is_image_out && eff_frames > 1)
     throw std::runtime_error("image output " + parse::utf8_from_path(cli.output) + " requires --frames 1");
   const bool can_stream_source =
-      live_spec.supports_streaming_source && !is_image_out && !is_latent_out && !is_frames_out &&
-      has_single_video_guide;
+      live_spec.supports_streaming_source && !is_image_out && !is_latent_out && has_single_video_guide;
   const bool can_stream_sink =
       (live_up_spec ? live_up_spec->supports_streaming_sink : live_spec.supports_streaming_sink) &&
       !is_image_out && !is_latent_out && !is_frames_out && remux_src.empty() && eff_frames != 1 && !image_only_model &&
