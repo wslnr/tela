@@ -24,7 +24,7 @@ endif()
 project(tela LANGUAGES C CXX CUDA)
 
 # Keep the CLI, shared library, and installed headers on the same release version.
-# Release builds pass TELA_VERSION_OVERRIDE from the Git tag.
+# Release workflows inject TELA_VERSION_OVERRIDE from the Git tag into every Tela target.
 set(TELA_VERSION_OVERRIDE "" CACHE STRING "Tela version embedded in built binaries")
 if(TELA_VERSION_OVERRIDE)
   set(TELA_VERSION_STRING "${TELA_VERSION_OVERRIDE}")
