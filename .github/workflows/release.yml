@@ -1,15 +1,10 @@
-name: Release (Linux + Windows)
+name: Release (Windows CUDA 13.4)
 
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      warm_cache_only:
-        description: "Build and populate release compiler caches without packaging or uploading release artifacts"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -33,11 +28,10 @@ jobs:
           runs_json="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${{ github.sha }}&status=completed&per_page=10" 2>/dev/null || echo '{"workflow_runs":[]}')"
           for run_id in $(jq -r '.workflow_runs[] | select(.conclusion == "success") | .id' <<< "$runs_json"); do
             jobs_json="$(gh api "repos/${{ github.repository }}/actions/runs/${run_id}/jobs?per_page=100" 2>/dev/null || echo '{"jobs":[]}')"
-            linux_ok="$(jq '[.jobs[] | select((.name | startswith("Linux CPU Tests (GCC 13") and contains("Release")) and .conclusion == "success")] | length' <<< "$jobs_json")"
-            win_ok="$(jq '[.jobs[] | select((.name | startswith("Windows CPU Tests")) and .conclusion == "success")] | length' <<< "$jobs_json")"
+              win_ok="$(jq '[.jobs[] | select((.name | startswith("Windows CPU Tests")) and .conclusion == "success")] | length' <<< "$jobs_json")"
             lint_ok="$(jq '[.jobs[] | select(.name == "Static Lint & Python Tests" and .conclusion == "success")] | length' <<< "$jobs_json")"
-            if [[ "$linux_ok" -ge 1 && "$win_ok" -ge 1 && "$lint_ok" -ge 1 ]]; then
-              echo "Verified green CI run ${run_id} on exact SHA ${{ github.sha }} (Lint + Linux + Windows CPU tests passed)"
+            if [[ "$win_ok" -ge 1 && "$lint_ok" -ge 1 ]]; then
+              echo "Verified green CI run ${run_id} on exact SHA ${{ github.sha }} (Lint + Windows CPU tests passed)"
               ci_verified="true"
               break
             fi
@@ -52,24 +46,14 @@ jobs:
     needs: check-ci
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime,locale
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_BASEDIR: ${{ github.workspace }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-            os_label: linux-x86_64
-            cuda_tag: cu134
-            cuda_ver: "13.4"
-            cuda_pkg: "13-4"
-            cuda_major: "13"
-            l2_hints: "true"
-          - runner: ubuntu-22.04
-            os_label: linux-x86_64
-            cuda_tag: cu128
-            cuda_ver: "12.8"
-            cuda_pkg: "12-8"
-            cuda_major: "12"
-            l2_hints: "false"
           - runner: windows-2022
             os_label: windows-x86_64
             cuda_tag: cu134
@@ -80,41 +64,62 @@ jobs:
             win_installer_args: "-s nvcc_13.4 crt_13.4 nvvm_13.4 cudart_13.4 cublas_13.4 cublas_dev_13.4 nvml_dev_13.4"
             win_dll_subdir: 'bin\x64'
             l2_hints: "true"
-          - runner: windows-2022
-            os_label: windows-x86_64
-            cuda_tag: cu128
-            cuda_ver: "12.8"
-            cuda_major: "12"
-            cuda_env_suffix: "V12_8"
-            win_installer_url: "https://developer.download.nvidia.com/compute/cuda/12.8.1/network_installers/cuda_12.8.1_windows_network.exe"
-            win_installer_args: "-s nvcc_12.8 cudart_12.8 cublas_12.8 cublas_dev_12.8 nvml_dev_12.8"
-            win_dll_subdir: "bin"
-            l2_hints: "false"
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Windows fast build environment
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/setup-windows-fast
-        with:
-          include-cuda: "true"
+      - name: Resolve Tela release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            ref_name="${GITHUB_REF_NAME}"
+            if [[ "$ref_name" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([-+].*)?$ ]]; then
+              version="${BASH_REMATCH[1]}"
+            else
+              echo "ERROR: release tag must start with vMAJOR.MINOR.PATCH: $ref_name" >&2
+              exit 1
+            fi
+          else
+            version="$(git describe --tags --exact-match HEAD 2>/dev/null | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/' || true)"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              version="0.5.26"
+            fi
+          fi
+          echo "TELA_VERSION_OVERRIDE=$version" >> "$GITHUB_ENV"
+          echo "Building Tela version $version"
 
       - name: Install Linux toolchain (g++-13, Ninja, CMake, CUDA ${{ matrix.cuda_ver }})
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/install-apt
-        with:
-          add-toolchain-ppa: "true"
-          cuda-ubuntu-repo: ubuntu2204
-          packages: ninja-build ffmpeg make patch bzip2 g++-13 gcc-13 cuda-nvcc-${{ matrix.cuda_pkg }} cuda-cuobjdump-${{ matrix.cuda_pkg }} cuda-nvdisasm-${{ matrix.cuda_pkg }} cuda-cudart-dev-${{ matrix.cuda_pkg }} libcublas-dev-${{ matrix.cuda_pkg }} cuda-nvml-dev-${{ matrix.cuda_pkg }}
-
-      - name: Configure Linux CUDA ${{ matrix.cuda_ver }} toolchain env
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
+          sudo add-apt-repository -y -n ppa:ubuntu-toolchain-r/test
+          curl -fsSL https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb -o /tmp/cuda-keyring.deb
+          sudo dpkg -i /tmp/cuda-keyring.deb
+          for attempt in 1 2 3 4 5; do
+            sudo apt-get -o Acquire::Retries=10 update && sudo apt-get -o Acquire::Retries=10 install -y --fix-missing \
+              ninja-build ffmpeg make patch bzip2 xz-utils \
+              g++-13 gcc-13 \
+              "cuda-nvcc-${{ matrix.cuda_pkg }}" \
+              "cuda-cuobjdump-${{ matrix.cuda_pkg }}" \
+              "cuda-nvdisasm-${{ matrix.cuda_pkg }}" \
+              "cuda-cudart-dev-${{ matrix.cuda_pkg }}" \
+              "libcublas-dev-${{ matrix.cuda_pkg }}" \
+              "cuda-nvml-dev-${{ matrix.cuda_pkg }}" && break
+            if [[ "${attempt}" -eq 5 ]]; then
+              echo "apt failed after 5 attempts" >&2
+              exit 1
+            fi
+            echo "apt attempt ${attempt} failed (Launchpad 503?), retrying in 15s..." >&2
+            sleep 15
+          done
           command -v g++-13 >/dev/null
+          curl -fsSL https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-linux-x86_64.tar.xz -o /tmp/ccache.tar.xz
+          tar -xf /tmp/ccache.tar.xz -C /tmp
+          sudo install -m 0755 /tmp/ccache-4.10.2-linux-x86_64/ccache /usr/local/bin/ccache
+          ccache --version
           "/usr/local/cuda-${{ matrix.cuda_ver }}/bin/nvcc" --version
           echo "/usr/local/cuda-${{ matrix.cuda_ver }}/bin" >> "$GITHUB_PATH"
           echo "CC=gcc-13" >> "$GITHUB_ENV"
@@ -172,15 +177,11 @@ jobs:
         with:
           arch: x64
 
-      - name: Setup sccache (Cloudflare R2)
-        uses: ./.github/actions/setup-sccache-r2
+      - name: Restore ccache (${{ matrix.os_label }} · ${{ matrix.cuda_tag }})
+        uses: hendrikmuhs/ccache-action@v1.2
         with:
-          prefix: tela-cuda-${{ runner.os == 'Linux' && 'linux' || 'win' }}-${{ matrix.cuda_tag }}
-          fallback-size: 6G
-          bucket: ${{ secrets.R2_BUCKET }}
-          endpoint: ${{ secrets.R2_ENDPOINT }}
-          access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          key: release-${{ matrix.os_label }}-${{ matrix.cuda_tag }}-sm86-89-120
+          max-size: 4G
 
       - name: Cache CodecOPSD codec gazer (patched FFmpeg 5.1)
         id: cache-codec-gazer
@@ -213,7 +214,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sccache --zero-stats || true
           BUILD_TESTS="ON"
           if [[ "${{ needs.check-ci.outputs.ci_verified }}" == "true" ]]; then
             BUILD_TESTS="OFF"
@@ -234,10 +234,11 @@ jobs:
           cmake -S native -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CUDA_ARCHITECTURES="86;89;120" \
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DCMAKE_CUDA_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
             -DTELA_WARNINGS_AS_ERRORS=ON \
+            -DTELA_VERSION_OVERRIDE="$TELA_VERSION_OVERRIDE" \
             -DTELA_TESTS="$BUILD_TESTS" \
             ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"}
 
@@ -247,17 +248,10 @@ jobs:
           set -euo pipefail
           if [[ "${{ needs.check-ci.outputs.ci_verified }}" == "true" ]]; then
             echo "Exact SHA ${{ github.sha }} already passed CI; building shipped targets only (skipping 90 test binaries)."
-            cmake --build build --parallel 4 --target tela tela_w4a4 tela-cli tela-validate tela-bench
+            cmake --build build --parallel --target tela tela_w4a4 tela-cli tela-validate tela-bench
           else
-            cmake --build build --parallel 4 --target tela tela_w4a4 tela-cli tela-validate tela-bench tela_cpu_tests
+            cmake --build build --parallel --target tela tela_w4a4 tela-cli tela-validate tela-bench tela_cpu_tests
           fi
-
-      - name: Show sccache stats & stop server
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          sccache --show-stats || true
-          sccache --stop-server || true
 
       - name: Static SASS register spill audit (${{ matrix.cuda_tag }})
         if: runner.os == 'Linux'
@@ -280,7 +274,7 @@ jobs:
           "$PY" scripts/premerge_gate.py --step ctest-cpu --build build
 
       - name: Install and verify portable Linux artifacts (${{ matrix.cuda_tag }})
-        if: ${{ runner.os == 'Linux' && inputs.warm_cache_only != true }}
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -294,6 +288,12 @@ jobs:
             test -s "$f" || { echo "ERROR: missing compliance file $f" >&2; exit 1; }
           done
           env -u LD_LIBRARY_PATH ./stage/bin/tela --help 2>&1 | grep -qi "usage:"
+          version_out="$(env -u LD_LIBRARY_PATH ./stage/bin/tela --version 2>&1)"
+          expected_version="sfumato tela ${TELA_VERSION_OVERRIDE} (abi v5)"
+          if [[ "$version_out" != "$expected_version" ]]; then
+            echo "ERROR: expected '$expected_version', got '$version_out'" >&2
+            exit 1
+          fi
           ldd ./stage/bin/tela
           if ldd ./stage/bin/tela | grep -E "not found|/usr/local/cuda|$RUNNER_TEMP"; then
             echo "ERROR: tela binary leaks host/build libs or has unresolved shared libraries" >&2
@@ -335,7 +335,7 @@ jobs:
           tar -czf "dist/tela-linux-x86_64-${{ matrix.cuda_tag }}.tar.gz" -C stage bin lib assets presets include LICENSE THIRD_PARTY_NOTICES.txt LICENSE.LGPL-2.1
 
       - name: Install and verify portable Windows artifacts (${{ matrix.cuda_tag }})
-        if: ${{ runner.os == 'Windows' && inputs.warm_cache_only != true }}
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -352,6 +352,11 @@ jobs:
           }
           $helpOut = (& .\stage\bin\tela.exe --help 2>&1 | Out-String)
           if ($helpOut -notmatch "usage:") { throw "tela.exe --help did not print usage" }
+          $versionOut = (& .\\stage\\bin\\tela.exe --version 2>&1 | Out-String).Trim()
+          $expectedVersion = "sfumato tela $env:TELA_VERSION_OVERRIDE (abi v5)"
+          if ($versionOut -ne $expectedVersion) {
+            throw "Expected '$expectedVersion' from tela.exe --version, got '$versionOut'"
+          }
           $doctorJson = (& .\stage\bin\tela.exe doctor --json 2>$null | Out-String)
           $global:LASTEXITCODE = 0
           Write-Host $doctorJson
@@ -371,7 +376,6 @@ jobs:
           Compress-Archive -Path stage\bin, stage\lib, stage\assets, stage\presets, stage\include, stage\LICENSE, stage\THIRD_PARTY_NOTICES.txt, stage\LICENSE.LGPL-2.1 -DestinationPath "dist\tela-windows-x86_64-${{ matrix.cuda_tag }}.zip" -Force
 
       - name: Upload build artifacts
-        if: ${{ inputs.warm_cache_only != true }}
         uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.os_label }}-${{ matrix.cuda_tag }}
@@ -381,7 +385,6 @@ jobs:
   release:
     name: Package SHA256SUMS & Publish Release
     needs: build
-    if: ${{ inputs.warm_cache_only != true }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -391,15 +394,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Add legacy unsuffixed aliases & generate SHA256SUMS.txt
+      - name: Generate SHA256SUMS.txt
         shell: bash
         run: |
           set -euo pipefail
           cd release-assets
-          cp tela-linux-x86_64-cu128.tar.gz tela-linux-x86_64.tar.gz
-          cp tela-windows-x86_64-cu128.zip tela-windows-x86_64.zip
-          cp libtela_w4a4-linux-x86_64-cu128.so libtela_w4a4-linux-x86_64.so
-          cp tela_w4a4-windows-x86_64-cu128.dll tela_w4a4-windows-x86_64.dll
           LC_ALL=C sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -416,9 +415,6 @@ jobs:
           files: release-assets/*
           generate_release_notes: true
           body: |
-            ### CUDA Builds
+            ### Windows CUDA Build
 
-            - **`cu134` (recommended, NVIDIA driver CUDA 13.0+ / R580+):** `tela-linux-x86_64-cu134.tar.gz` and `tela-windows-x86_64-cu134.zip` — built with CUDA 13.4 (`L2::cache_hint` enabled).
-            - **`cu128` (fallback, NVIDIA driver CUDA 12.8+ / R570+):** `tela-linux-x86_64-cu128.tar.gz` and `tela-windows-x86_64-cu128.zip`. Unsuffixed legacy archives (`tela-linux-x86_64.tar.gz`, `tela-windows-x86_64.zip`) alias `cu128` for backwards compatibility.
-
-            `install.sh` and `install.ps1` inspect `nvidia-smi` and select `cu134` or `cu128` automatically (override with `TELA_CUDA=cu134|cu128`).
+            - **`cu134` (NVIDIA driver CUDA 13.0+ / R580+):** `tela-windows-x86_64-cu134.zip` — built with CUDA 13.4 (`L2::cache_hint` enabled).
