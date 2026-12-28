@@ -50,9 +50,16 @@ LOADER_PATH_UTF8_FILES: frozenset[str] = frozenset({
     "src/core/parse.h",
     "src/models/h3/refmod.cpp",
     "src/models/h3/refmod_build.cpp",
+    "src/models/h3/codecopsd.cpp",
+    "src/models/seedvr2/pipeline.cpp",
+    "src/models/relayvsr/pipeline.cpp",
+    "src/models/ideogram4/pipeline.cpp",
+    "src/engine/engine.cpp",
     "src/engine/media.cpp",
     "src/engine/media/stream.cpp",
     "src/engine/media/png.cpp",
+    "apps/tela/render.cpp",
+    "apps/tela/serve/routes.cpp",
     "apps/tela/refmod.cpp",
     "apps/tela/output_name.h",
     "apps/tela/pull.cpp",
@@ -128,6 +135,7 @@ SHARED_FAMILY_STEM_RE = re.compile(
     re.IGNORECASE,
 )
 SHARED_FAMILY_DIRS: tuple[str, ...] = (
+    "src/text/",
     "src/models/common/",
     "src/nn/",
     "src/kernels/",
@@ -228,7 +236,7 @@ def build_slices(root: Path) -> list[tuple[str, tuple[str, ...]]]:
         (
             "3_core_engine_cli",
             (
-                f"{pfx}src/core/", f"{pfx}src/gpu/",
+                f"{pfx}src/core/", f"{pfx}src/text/", f"{pfx}src/gpu/",
                 f"{pfx}src/engine/", f"{pfx}apps/", f"{pfx}include/",
             ),
         ),
@@ -413,8 +421,12 @@ def scan_cpp_file(
         inc_m = INCLUDE_RE.match(line)
         if inc_m and not is_test_or_tool:
             inc = inc_m.group(1)
-            if "/src/core/" in norm_rel and (inc.startswith(("kernels/", "lora/", "nn/", "models/", "engine/"))):
+            if "/src/core/" in norm_rel and (inc.startswith(("text/", "kernels/", "lora/", "nn/", "models/", "engine/"))):
                 hits.append({"line": idx, "rule": "layer_violation", "detail": f"core includes {inc}"})
+            if "/src/text/" in norm_rel and (
+                inc.startswith(("gpu/", "kernels/", "lora/", "nn/", "plan/", "models/", "engine/", "cuda", "cublas", "curand", "nvtx3"))
+            ):
+                hits.append({"line": idx, "rule": "layer_violation", "detail": f"text includes {inc}"})
             if "/src/kernels/" in norm_rel and (inc.startswith(("lora/", "nn/", "models/", "engine/"))):
                 hits.append({"line": idx, "rule": "layer_violation", "detail": f"kernels includes {inc}"})
             if "/src/lora/" in norm_rel and (inc.startswith(("nn/", "models/", "engine/"))):

@@ -116,6 +116,8 @@ void multiply_gate(Format format, Path path, const Coded& x, const Weight& w, co
 void multiply_swiglu(Format format, Path path, const Coded& x, const Weight& w, __nv_bfloat16* y, cudaStream_t stream);
 
 enum class SwiGLUQuantGate : std::uint8_t { ready, old_arch, small_smem, unsupported_format, unknown };
+SwiGLUQuantGate swiglu_quant_gate_for(Format format, Path path, int group_size, int cc,
+                                      std::size_t smem_optin_bytes) noexcept;
 SwiGLUQuantGate swiglu_quant_gate(Format format, Path path, int group_size = 0);
 const char* swiglu_quant_gate_tag(SwiGLUQuantGate gate);
 inline bool swiglu_quant_supported(Format format, Path path, int group_size = 0) {
@@ -207,8 +209,6 @@ Coded multiply_swiglu_quantize(const Coded& x, const Weight& fc1, const Weight& 
                                const SwiGLUBranch* branches = nullptr, int branch_count = 0,
                                __nv_bfloat16* act_out = nullptr);
 
-void quantize_residual_weight(const float* residual, int rows, int cols, float clip_ratio, std::uint8_t* q_weight,
-                              __half* w_scale_nk, cudaStream_t stream, int group = default_group_size);
 void add_dequant_residual_weight(float* residual, int rows, int cols, const std::uint8_t* q_weight,
                                  const __half* w_scale_nk, cudaStream_t stream, int group = default_group_size);
 }

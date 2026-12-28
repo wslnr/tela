@@ -2,10 +2,13 @@
 #include "core/os.h"
 #include "core/parse.h"
 #include "engine/media.h"
+#include "gpu/memory_plan.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,24 +42,58 @@ void test_headroom_and_synthetic_commit_cap() {
   const os::HostMemInfo unknown{};
   require(os::host_alloc_headroom_bytes(unknown) == std::numeric_limits<std::size_t>::max(),
           "total_bytes==0 returns SIZE_MAX headroom");
-  os::require_host_ram(std::size_t(100) * GiB, "unknown_host", &unknown);
+  gpu::verify_host_fit(std::size_t(100) * GiB, "unknown_host", unknown);
 
   const os::HostMemInfo tight_commit{64 * GiB, 48 * GiB, 10 * GiB, 0};
   const std::size_t reserve64 = os::host_reserve_bytes(64 * GiB);
   require(os::host_alloc_headroom_bytes(tight_commit) == 10 * GiB - reserve64,
           "commit_available_bytes < available_bytes governs headroom");
-  os::require_host_ram(10 * GiB - reserve64, "fits_commit", &tight_commit);
-  const std::string err = error_of([&] { os::require_host_ram(10 * GiB - reserve64 + 1, "exceeds_commit", &tight_commit); });
+  gpu::verify_host_fit(10 * GiB - reserve64, "fits_commit", tight_commit);
+  const std::string err = error_of([&] { gpu::verify_host_fit(10 * GiB - reserve64 + 1, "exceeds_commit", tight_commit); });
   require(err.find("commit_available=") != std::string::npos && err.find("exceeds_commit") != std::string::npos,
           "commit-capped error names commit_available and label: " + err);
+
+  // #497/#501/#502 regression: a total-based reserve must not erase useful live headroom.
+  const os::HostMemInfo busy32{32 * GiB, std::size_t(3650) << 20, std::size_t(3650) << 20, 0};
+  gpu::verify_host_fit(std::size_t(328) << 20, "h3 decoded video frames", busy32);
+  gpu::verify_host_fit(std::size_t(1065) << 20, "h3 decoded video frames", busy32);
+  const std::string busy_err =
+      error_of([&] { gpu::verify_host_fit(std::size_t(3) << 30, "h3 decoded video frames", busy32); });
+  require(!busy_err.empty() && busy_err.find("h3 decoded video frames") != std::string::npos,
+          "a decode that would take the last half of RAM is still rejected: " + busy_err);
 
   const os::HostMemInfo host32{32 * GiB, 24 * GiB, 24 * GiB, 0};
   const std::size_t clip_4k = os::checked_rgb_bytes(3898, 2160, 3840);
   for (const char* family_label : {"relayvsr output frames", "seedvr2 materialized clip", "h3 decoded video frames"}) {
-    const std::string ferr = error_of([&] { os::require_host_ram(clip_4k, family_label, &host32); });
+    const std::string ferr = error_of([&] { gpu::verify_host_fit(clip_4k, family_label, host32); });
     require(ferr.find(family_label) != std::string::npos && ferr.find("GiB") != std::string::npos,
             std::string("3898x3840x2160 rejected on ") + family_label + ": " + ferr);
   }
+
+  // BUG-1 regression: budget_cap_bytes + live_snapshot with owned_bytes > 0 and process_rss_bytes >= owned_bytes
+  // must use max(owned_bytes, process_rss_bytes), NEVER double-counting owned_bytes + process_rss_bytes.
+  const std::size_t budget = 16 * GiB;
+  const std::size_t reserve16 = os::host_reserve_bytes(budget);
+  const std::size_t rss = 6 * GiB;
+  const std::size_t owned = 5 * GiB;
+  const std::size_t expected_headroom = budget - reserve16 - rss;
+  const gpu::Snapshot live{
+      .limits = {
+          {{gpu::ResourceKind::ram, 0}, {.free_bytes = 24 * GiB, .floor_bytes = reserve16, .owned_bytes = owned}, true, false},
+          {{gpu::ResourceKind::commit, 0}, {.free_bytes = 24 * GiB, .floor_bytes = reserve16, .owned_bytes = owned}, true, false},
+      },
+  };
+  gpu::verify_host_fit(expected_headroom, "no_double_count_fit", host32, budget, &live, std::nullopt, rss);
+  const std::string over = error_of([&] {
+    gpu::verify_host_fit(expected_headroom + (std::size_t(1) << 20), "no_double_count_over", host32, budget, &live,
+                         std::nullopt, rss);
+  });
+  require(over.find("no_double_count_over") != std::string::npos && over.find("--ram-budget") != std::string::npos,
+          "exceeding max(owned, rss) cap must fail cleanly: " + over);
+  // Headroom must NOT be double-subtracted (must exceed budget - reserve - rss - owned).
+  const std::string over_double = std::format("{:.2f} GiB headroom", double(expected_headroom) / double(GiB));
+  require(over.find(over_double) != std::string::npos,
+          "formatted headroom must use max(owned, observed), expected '" + over_double + "' in: " + over);
 }
 
 void test_ram_budget_and_streaming_differential() {

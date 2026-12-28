@@ -20,11 +20,13 @@
 namespace tela {
 
 inline constexpr std::size_t k_wddm_max_grow_chunk_bytes = std::size_t(2) << 20;
+inline constexpr std::size_t k_wddm_static_grow_chunk_bytes = std::size_t(32) << 20;
 inline constexpr std::size_t k_wddm_regrow_cushion_bytes = std::size_t(64) << 20;
 inline constexpr int k_wddm_unmap_settle_ms = 5;
 
 constexpr std::size_t choose_vmm_grow_step_bytes(std::size_t remain_bytes, std::size_t chunk_bytes,
-                                                 std::size_t granularity_bytes, bool is_wddm) noexcept {
+                                                 std::size_t granularity_bytes, bool is_wddm,
+                                                 bool is_elastic = true) noexcept {
   if (granularity_bytes == 0 || remain_bytes == 0) return 0;
   std::size_t step = granularity_bytes;
   if (chunk_bytes > 0) {
@@ -34,7 +36,9 @@ constexpr std::size_t choose_vmm_grow_step_bytes(std::size_t remain_bytes, std::
                                     ? remain_bytes : capped + (granularity_bytes - rem));
   }
   if (is_wddm) {
-    const std::size_t cap = std::max(granularity_bytes, k_wddm_max_grow_chunk_bytes);
+    const std::size_t raw_cap = is_elastic ? k_wddm_max_grow_chunk_bytes : k_wddm_static_grow_chunk_bytes;
+    const std::size_t cap =
+        raw_cap >= granularity_bytes ? (raw_cap / granularity_bytes) * granularity_bytes : granularity_bytes;
     if (step > cap) step = cap;
   }
   return step;
@@ -54,14 +58,13 @@ class Heap {
 
   Heap() noexcept = default;
   ~Heap() noexcept;
-  static Heap make_fallback() noexcept;  // dead-wiring-ok: non-vmm-fallback-api
   Heap(const Heap&) = delete;
   Heap& operator=(const Heap&) = delete;
   Heap(Heap&& other) noexcept;
   Heap& operator=(Heap&& other) noexcept;
 
   void reserve(std::size_t bytes);
-  void grow(std::size_t target_bytes, std::size_t chunk_bytes = 0);
+  void grow(std::size_t target_bytes, std::size_t chunk_bytes = 0, bool is_elastic = true);
   void shrink(std::size_t target_bytes);
   void trim();
   void release() noexcept;
@@ -103,7 +106,7 @@ class Heap {
   std::size_t granularity_bytes() const noexcept { return granularity_; }
   std::uintptr_t base_address() const noexcept { return base_; }
   int device() const noexcept { return device_; }
-  bool is_fallback() const noexcept { return is_fallback_; }  // dead-wiring-ok: non-vmm-fallback-api
+  bool is_fallback() const noexcept { return is_fallback_; }
   std::byte* host_mut_at(std::size_t offset, std::size_t commit_bytes = 0);
   bool is_parked() const noexcept { return is_parked_; }
   bool has_host() const noexcept { return host_ != nullptr; }
@@ -112,7 +115,6 @@ class Heap {
   std::size_t host_pinned_offset() const noexcept { return host_ ? host_->pinned_offset() : 0; }
 
  private:
-  explicit Heap(bool force_fallback) noexcept : is_fallback_(force_fallback), force_fallback_(force_fallback) {}
   struct Borrowed {
     std::size_t offset, bytes;
     std::shared_ptr<const os::MappedFile> file;
@@ -134,7 +136,7 @@ class Heap {
     unsigned long long handle = 0;
     admission::Ledger::Grant grant;
   };
-  void unmap_from(std::size_t keep_chunks, bool is_nothrow);
+  void unmap_from(std::size_t keep_chunks, bool is_nothrow, bool need_sync = true);
   void unmap_range(std::size_t from_chunk, std::size_t from_offset, bool need_sync = false,
                    bool is_nothrow = true);
   void clear_allocations() noexcept;
@@ -153,8 +155,7 @@ class Heap {
   std::vector<std::size_t> sizes_;
   Arena fallback_buf_;
   std::unique_ptr<Pinned> host_;
-  bool is_parked_ = false, host_defer_pin_ = false, is_fallback_ = false, force_fallback_ = false,
-       fallback_noted_ = false, is_wddm_ = false, unmapped_since_grow_ = false;
+  bool is_parked_ = false, host_defer_pin_ = false, is_fallback_ = false, fallback_noted_ = false, is_wddm_ = false, unmapped_since_grow_ = false;
 };
 
 }

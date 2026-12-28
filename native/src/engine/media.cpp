@@ -3,6 +3,7 @@
 
 #include "core/os.h"
 #include "core/parse.h"
+#include "gpu/profile.h"
 #include "engine/inpaint.h"
 #include "models/common/fit.h"
 
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <future>
 #include <limits>
 #include <sstream>
@@ -174,7 +176,7 @@ bool resample_clip_frames(std::vector<std::uint8_t>& source, int source_frames, 
     return true;
   }
   const std::size_t resampled_bytes = picked.size() * frame_bytes;
-  os::require_host_ram(resampled_bytes, "read_clip resampled frames");
+  gpu::require_host_memory(resampled_bytes, "read_clip resampled frames");
   std::vector<std::uint8_t> alias_tmp;
   std::vector<std::uint8_t>& dst = (&out == &source) ? alias_tmp : out;
   dst.clear();
@@ -204,7 +206,7 @@ std::vector<std::uint8_t> read_rgb(const fs::path& file, int width, int height, 
   std::vector<std::uint8_t> rgb;
   if (expected_frames > 0 && expected_frames <= std::numeric_limits<int>::max()) {
     const std::size_t est_bytes = os::checked_rgb_bytes(static_cast<int>(expected_frames), height, width);
-    os::require_host_ram(est_bytes, "read_clip(" + parse::utf8_from_path(file.filename()) + ")");
+    gpu::require_host_memory(est_bytes, "read_clip(" + parse::utf8_from_path(file.filename()) + ")");
     rgb.reserve(est_bytes);
   }
   std::vector<std::uint8_t> frame(frame_bytes);
@@ -214,7 +216,7 @@ std::vector<std::uint8_t> read_rgb(const fs::path& file, int width, int height, 
     const std::size_t next_size = rgb.size() + frame_bytes;
     if (next_size > checked_limit) {
       const std::size_t target_cap = std::max(next_size, rgb.capacity() + std::max(frame_bytes, rgb.capacity() / 2));
-      os::require_host_ram(target_cap, "read_clip(" + parse::utf8_from_path(file.filename()) + ")");
+      gpu::require_host_memory(target_cap, "read_clip(" + parse::utf8_from_path(file.filename()) + ")");
       checked_limit = target_cap;
     }
     rgb.insert(rgb.end(), frame.begin(), frame.end());
@@ -320,6 +322,22 @@ ClipProbe probe_clip_stream(const fs::path& file) {
   return p;
 }
 
+double probe_video_duration_s(const fs::path& file) {
+  auto parse_pos = [](const std::string& text) -> double {
+    double v = 0.0;
+    return (std::sscanf(text.c_str(), "%lf", &v) == 1 && std::isfinite(v) && v > 0.0) ? v : 0.0;
+  };
+  const std::string u8 = parse::utf8_from_path(file);
+  const std::string ffprobe = require_media_tool("ffprobe", "probing " + u8);
+  const auto stream_raw = capture({ffprobe, "-v", "error", "-select_streams", "v:0",
+                                   "-show_entries", "stream=duration", "-of", "csv=p=0", u8});
+  if (const double d = parse_pos(std::string(stream_raw.begin(), stream_raw.end())); d > 0.0) return d;
+  const auto fmt_raw = capture({ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", u8});
+  if (const double d = parse_pos(std::string(fmt_raw.begin(), fmt_raw.end())); d > 0.0) return d;
+  const ClipProbe p = probe_clip_stream(file);
+  return (p.nb_frames > 0 && p.fps > 0.0) ? (double(p.nb_frames) / p.fps) : 0.0;
+}
+
 }
 
 void check_file(const fs::path& file, const char* what) {
@@ -336,7 +354,7 @@ Clip read_clip(const fs::path& video, int max_frames, double target_fps) {
   std::int64_t expected_src = info.nb_frames;
   if (src_limit > 0) expected_src = expected_src > 0 ? std::min<std::int64_t>(expected_src, src_limit) : src_limit;
   if (expected_src > 0 && expected_src <= std::numeric_limits<int>::max()) {
-    os::require_host_ram(os::checked_rgb_bytes(static_cast<int>(expected_src), info.height, info.width),
+    gpu::require_host_memory(os::checked_rgb_bytes(static_cast<int>(expected_src), info.height, info.width),
                          "read_clip(" + parse::utf8_from_path(video.filename()) + ")");
   }
 
@@ -442,9 +460,15 @@ void remux_video_with_audio(const fs::path& src_video, const float* pcm, int sam
             parse::utf8_from_path(sound), parse::utf8_from_path(tmp_out)};
   } else {
     const bool is_webm = (ext == ".webm");
+    const double video_dur_s = probe_video_duration_s(src_video);
+    const double pcm_dur_s = double(samples) / double(rate);
     args = {ffmpeg, "-nostdin", "-v", "error", "-y", "-i", parse::utf8_from_path(src_video), "-f", "f32le", "-ar",
-            std::to_string(rate), "-ac", "2", "-i", parse::utf8_from_path(sound), "-map", "0:v:0", "-map", "1:a:0",
-            "-c:v", "copy", "-c:a", is_webm ? "libopus" : "aac", "-b:a", "192k"};
+            std::to_string(rate), "-ac", "2"};
+    if (video_dur_s > 0.0 && pcm_dur_s > video_dur_s) {
+      args.insert(args.end(), {"-t", std::format("{:.6f}", video_dur_s)});
+    }
+    args.insert(args.end(), {"-i", parse::utf8_from_path(sound), "-map", "0:v:0", "-map", "1:a:0",
+                             "-c:v", "copy", "-c:a", is_webm ? "libopus" : "aac", "-b:a", "192k"});
     if (ext == ".mp4" || ext == ".mov" || ext == ".m4v") args.insert(args.end(), {"-movflags", "+faststart"});
     if (!metadata_comment.empty()) args.insert(args.end(), {"-metadata", "comment=" + std::string(metadata_comment)});
     else args.insert(args.end(), {"-metadata", "comment="});
@@ -495,9 +519,7 @@ void write_image(const tela_outputs& out, const fs::path& image, std::string_vie
   if (rc != 0) fail("ffmpeg failed (status " + std::to_string(rc) + ")");
 }
 
-void concat_clips(std::span<const fs::path> inputs, const fs::path& mp4, const VideoEncodeOptions& encode,
-                  std::string_view metadata_comment) {
-  validate_video_encode(encode);
+void concat_clips(std::span<const fs::path> inputs, const fs::path& mp4, std::string_view metadata_comment) {
   if (inputs.empty()) fail("concat_clips: no input clips");
   const std::string u8 = parse::utf8_from_path(mp4);
   const std::string ffmpeg_bin = require_media_tool("ffmpeg", "concatenating " + u8);

@@ -34,6 +34,7 @@ DIT_FILE_RE = re.compile(r"^native/src/models/[^/]+/dit")
 DIT_PREFIXES = ("native/src/models/common/", "native/src/nn/")
 LAYER_BOUNDARY_DIRS = (
     "native/src/core/",
+    "native/src/text/",
     "native/src/gpu/",
     "native/src/kernels/",
     "native/src/lora/",
@@ -45,20 +46,12 @@ RAW_SM_DISPATCH_ALLOWED_FILES = {
     "native/src/gpu/profile.cpp",
     "native/src/kernels/linear/blas.cpp",
 }
-RAW_SM_DISPATCH_LEGACY_ALLOWLIST: dict[str, int] = {}
 RAW_MEM_GET_INFO_ALLOWED_PREFIXES = ("native/src/core/",)
-RAW_MEM_GET_INFO_LEGACY_ALLOWLIST: dict[str, int] = {}
 MODEL_LEAK_LEGACY_ALLOWLIST: dict[str, int] = {
     "native/src/lora/keys.cpp": 1,
     "native/src/models/common/horizon_basis.cu": 1,
     "native/src/models/common/plato_key.cpp": 1,
-    "native/src/models/common/quantize.cpp": 4,
-}
-STATIC_GPU_BUFFER_LEGACY_ALLOWLIST: dict[str, int] = {}
-SILENT_SKIP_TEST_LEGACY_ALLOWLIST: dict[str, int] = {
-    "native/tests/l0/kernels_gqa_flash.cu": 2,
-    "native/tests/l0/model_cuda_graph.cpp": 1,
-    "native/tests/l1/kernels_attn_dense.cpp": 1,
+    "native/src/models/common/quantize.cpp": 2,
 }
 OPT_DATA_MEMCPY_LEGACY_ALLOWLIST: dict[str, int] = {
     "native/src/models/h3/audio_vae.cpp": 2,
@@ -261,7 +254,12 @@ BAD_TRIM_GATE_RE = re.compile(r"direct_align_bytes\s*\(\s*\)\s*==\s*0[^\n]*trim_
 ADVISE_DONTNEED_RE = re.compile(r"(?:\.|->)advise_dontneed\s*\(")
 WIN32_NARROW_IO_RE = re.compile(r"(?:(?:\bstd::|(?<!\w)::)\s*fopen\s*\(|\b(?:std::filesystem|fs)::rename\s*\()")
 LAYER_INCLUDE_LEAK_BY_LAYER = {
-    "core": re.compile(r'#\s*include\s*["<](?:gpu/|kernels/|lora/|nn/|plan/|models/|engine/|tela/engine\.h|h3/engine\.h)'),
+    "core": re.compile(r'#\s*include\s*["<](?:text/|gpu/|kernels/|lora/|nn/|plan/|models/|engine/|tela/engine\.h|h3/engine\.h)'),
+    "text": re.compile(
+        r'#\s*include\s*["<](?:gpu/|kernels/|lora/|nn/|plan/|models/|engine/|tela/engine\.h|h3/engine\.h'
+        r'|cuda_runtime|cuda_bf16|cublas|curand|nvtx3'
+        r'|core/(?:arena|capacity|check|cuda_raii|duty|fetch|heap|log|perf|pinned_uploader|ring|safetensors|spill_file)\.h)'
+    ),
     "gpu": re.compile(r'#\s*include\s*["<](?:lora/|nn/|plan/|models/|engine/|tela/engine\.h|h3/engine\.h)'),
     "kernels": re.compile(r'#\s*include\s*["<](?:lora/|nn/|plan/|models/|engine/|tela/engine\.h|h3/engine\.h)'),
     "lora": re.compile(r'#\s*include\s*["<](?:nn/|plan/|models/|engine/|tela/engine\.h|h3/engine\.h)'),
@@ -1396,6 +1394,8 @@ def find_unchecked_cuda_calls(rel: str, masked: str, raw_lines: list[str]) -> li
 def layer_of(rel: str) -> str | None:
     if rel.startswith("native/src/core/"):
         return "core"
+    if rel.startswith("native/src/text/"):
+        return "text"
     if rel.startswith("native/src/gpu/"):
         return "gpu"
     if rel.startswith("native/src/kernels/"):
@@ -1436,7 +1436,6 @@ def find_dispatch_monotonicity_hazards(
     masked: str,
     raw_lines: list[str],
     device_ranges: list[tuple[int, int]] | None = None,
-    apply_allowlist: bool = True,
 ) -> list[Finding]:
     """Block GPU capability-inversion patterns: negated-capability dispatch, raw SM dispatch, and ternary BF16 short-circuits."""
     norm_rel = rel.replace("\\", "/")
@@ -1527,9 +1526,7 @@ def find_dispatch_monotonicity_hazards(
                         "use typed gpu::Facts capability flags or gpu::has_sm120a_image()",
                     )
                 )
-        cap = RAW_SM_DISPATCH_LEGACY_ALLOWLIST.get(norm_rel, 0) if apply_allowlist else 0
-        if len(raw_sm_hits) > cap:
-            findings.extend(raw_sm_hits[cap:])
+        findings.extend(raw_sm_hits)
 
     if norm_rel.startswith("native/src/nn/"):
         for m in TERNARY_BF16_SHORTCIRCUIT_RE.finditer(masked):
@@ -1568,9 +1565,7 @@ def _is_static_gpu_buffer_fn_decl(code: str, ident_end: int) -> bool:
     return False
 
 
-def find_static_gpu_buffers(
-    rel: str, masked: str, raw_lines: list[str], apply_allowlist: bool = True
-) -> list[Finding]:
+def find_static_gpu_buffers(rel: str, masked: str, raw_lines: list[str]) -> list[Finding]:
     """Detect static or file/namespace-scope owning CUDA RAII buffers in HOT_DIRS."""
     if not rel.startswith(HOT_DIRS):
         return []
@@ -1624,10 +1619,7 @@ def find_static_gpu_buffers(
             elif ch == ";":
                 pending_ns = False
             pos += 1
-    cap = STATIC_GPU_BUFFER_LEGACY_ALLOWLIST.get(rel, 0) if apply_allowlist else 0
-    if len(hits) > cap:
-        return hits[cap:]
-    return []
+    return hits
 
 
 def _matching_brace_end(text: str, open_pos: int) -> int:
@@ -1646,9 +1638,7 @@ def _matching_brace_end(text: str, open_pos: int) -> int:
     return -1
 
 
-def find_silent_skip_test_loops(
-    rel: str, masked: str, raw_lines: list[str], apply_allowlist: bool = True
-) -> list[Finding]:
+def find_silent_skip_test_loops(rel: str, masked: str, raw_lines: list[str]) -> list[Finding]:
     """Detect silent `if (!supports_*(...)) continue;` or unasserted `if (supports_*(...)) {` in native/tests/."""
     norm_rel = rel.replace("\\", "/")
     if not norm_rel.startswith(("native/tests/", "tests/")):
@@ -1698,10 +1688,7 @@ def find_silent_skip_test_loops(
                     "per-case `expect_supported` assertion",
                 )
             )
-    cap = SILENT_SKIP_TEST_LEGACY_ALLOWLIST.get(norm_rel, 0) if apply_allowlist else 0
-    if len(hits) > cap:
-        return hits[cap:]
-    return []
+    return hits
 
 
 def _find_model_leak_line_hit(
@@ -1712,9 +1699,10 @@ def _find_model_leak_line_hit(
     name_re: re.Pattern[str] = MODEL_NAME_LEAK_RE,
 ) -> Finding | None:
     target = layer or "shared layer"
-    if m := MODEL_PRED_LEAK_RE.search(no_comment):
+    text_to_check = re.sub(r"\bSplitRule::qwen2\b", "", no_comment) if layer == "text" else no_comment
+    if m := MODEL_PRED_LEAK_RE.search(text_to_check):
         return Finding(rel, ln, "model-leak-identifier", f"model-specific predicate '{m.group(0).strip()}' in {target}")
-    if m := name_re.search(no_comment):
+    if m := name_re.search(text_to_check):
         return Finding(rel, ln, "model-leak-identifier", f"model-specific identifier/key '{m.group(1)}' in {target}")
     return None
 
@@ -1736,19 +1724,6 @@ def _count_model_leak_hits(
             continue
         nc = cf_lines[idx] if idx < len(cf_lines) else ""
         if _find_model_leak_line_hit(rel, idx + 1, nc, layer, name_re) is not None:
-            count += 1
-    return count
-
-
-def _count_raw_mem_get_info_hits(rel: str, lines: list[str], mk_lines: list[str]) -> int:
-    if rel.startswith(RAW_MEM_GET_INFO_ALLOWED_PREFIXES):
-        return 0
-    count = 0
-    for idx in range(len(lines)):
-        code = mk_lines[idx] if idx < len(mk_lines) else ""
-        if not code.strip() or is_allowed(lines, idx):
-            continue
-        if RAW_MEM_GET_INFO_RE.search(code):
             count += 1
     return count
 
@@ -1945,9 +1920,7 @@ def scan_file(
         if len(model_leak_hits) > cap:
             out.extend(model_leak_hits[cap:])
     if raw_mem_hits:
-        cap = RAW_MEM_GET_INFO_LEGACY_ALLOWLIST.get(rel, 0)
-        if len(raw_mem_hits) > cap:
-            out.extend(raw_mem_hits[cap:])
+        out.extend(raw_mem_hits)
     if opt_data_hits:
         cap = OPT_DATA_MEMCPY_LEGACY_ALLOWLIST.get(rel, 0) if apply_allowlist else 0
         if len(opt_data_hits) > cap:
@@ -2149,7 +2122,6 @@ def scan_tree(root: Path = ROOT, check_stale_allowlists: bool | None = None) -> 
 
     findings.extend(find_family_tree_hazards(masked_by_file, raw_lines_by_file))
 
-    test_skip_counts: dict[str, int] = {}
     for tests_root in (root / "native" / "tests", root / "tests"):
         if not tests_root.is_dir():
             continue
@@ -2159,12 +2131,7 @@ def scan_tree(root: Path = ROOT, check_stale_allowlists: bool | None = None) -> 
             rel = path.relative_to(root).as_posix()
             text = path.read_text(encoding="utf-8", errors="replace")
             _, mk = strip_comments_and_mask(text)
-            raw_tlines = text.splitlines()
-            unfiltered = find_silent_skip_test_loops(rel, mk, raw_tlines, apply_allowlist=False)
-            test_skip_counts[rel] = len(unfiltered)
-            cap = SILENT_SKIP_TEST_LEGACY_ALLOWLIST.get(rel, 0)
-            if len(unfiltered) > cap:
-                findings.extend(unfiltered[cap:])
+            findings.extend(find_silent_skip_test_loops(rel, mk, text.splitlines()))
 
     check_stale = check_stale_allowlists if check_stale_allowlists is not None else (root.resolve() == ROOT)
     if check_stale:
@@ -2205,97 +2172,6 @@ def scan_tree(root: Path = ROOT, check_stale_allowlists: bool | None = None) -> 
                         1,
                         "stale-pdl-ldg-allowlist",
                         f"file now has {hits} pdl-noncoherent-ldg hits (< cap {cap}); tighten or remove PDL_NONCOHERENT_LDG_LEGACY_ALLOWLIST entry",
-                    )
-                )
-        for allow_rel, cap in sorted(STATIC_GPU_BUFFER_LEGACY_ALLOWLIST.items()):
-            if allow_rel not in scanned_rels:
-                findings.append(
-                    Finding(
-                        allow_rel,
-                        1,
-                        "stale-static-gpu-buffer-allowlist",
-                        "deleted/renamed file still listed in STATIC_GPU_BUFFER_LEGACY_ALLOWLIST; remove stale entry",
-                    )
-                )
-            else:
-                hits = len(
-                    find_static_gpu_buffers(
-                        allow_rel, masked_by_file[allow_rel], raw_lines_by_file[allow_rel], apply_allowlist=False
-                    )
-                )
-                if hits < cap:
-                    findings.append(
-                        Finding(
-                            allow_rel,
-                            1,
-                            "stale-static-gpu-buffer-allowlist",
-                            f"file now has {hits} static-gpu-buffer hits (< cap {cap}); tighten or remove STATIC_GPU_BUFFER_LEGACY_ALLOWLIST entry",
-                        )
-                    )
-        for allow_rel, cap in sorted(RAW_SM_DISPATCH_LEGACY_ALLOWLIST.items()):
-            if allow_rel not in scanned_rels:
-                findings.append(
-                    Finding(
-                        allow_rel,
-                        1,
-                        "stale-raw-sm-dispatch-allowlist",
-                        "deleted/renamed file still listed in RAW_SM_DISPATCH_LEGACY_ALLOWLIST; remove stale entry",
-                    )
-                )
-            else:
-                dev_spans = [(fn.start_line, fn.end_line) for fn in funcs_by_file.get(allow_rel, ())]
-                hits = sum(
-                    1
-                    for f in find_dispatch_monotonicity_hazards(
-                        allow_rel,
-                        masked_by_file[allow_rel],
-                        raw_lines_by_file[allow_rel],
-                        device_ranges=dev_spans,
-                        apply_allowlist=False,
-                    )
-                    if f.rule == "raw-sm-dispatch"
-                )
-                if hits < cap:
-                    findings.append(
-                        Finding(
-                            allow_rel,
-                            1,
-                            "stale-raw-sm-dispatch-allowlist",
-                            f"file now has {hits} raw-sm-dispatch hits (< cap {cap}); tighten or remove RAW_SM_DISPATCH_LEGACY_ALLOWLIST entry",
-                        )
-                    )
-        for allow_rel, cap in sorted(RAW_MEM_GET_INFO_LEGACY_ALLOWLIST.items()):
-            if allow_rel not in scanned_rels:
-                findings.append(
-                    Finding(
-                        allow_rel,
-                        1,
-                        "stale-raw-mem-get-info-allowlist",
-                        "deleted/renamed file still listed in RAW_MEM_GET_INFO_LEGACY_ALLOWLIST; remove stale entry",
-                    )
-                )
-            else:
-                hits = _count_raw_mem_get_info_hits(
-                    allow_rel, raw_lines_by_file[allow_rel], masked_by_file[allow_rel].split("\n")
-                )
-                if hits < cap:
-                    findings.append(
-                        Finding(
-                            allow_rel,
-                            1,
-                            "stale-raw-mem-get-info-allowlist",
-                            f"file now has {hits} raw-mem-get-info hits (< cap {cap}); tighten or remove RAW_MEM_GET_INFO_LEGACY_ALLOWLIST entry",
-                        )
-                    )
-        for allow_rel, cap in sorted(SILENT_SKIP_TEST_LEGACY_ALLOWLIST.items()):
-            hits = test_skip_counts.get(allow_rel, 0)
-            if allow_rel not in test_skip_counts or hits < cap:
-                findings.append(
-                    Finding(
-                        allow_rel,
-                        1,
-                        "stale-silent-skip-test-allowlist",
-                        f"file now has {hits} silent-skip-test-loop hits (< cap {cap}); tighten or remove SILENT_SKIP_TEST_LEGACY_ALLOWLIST entry",
                     )
                 )
         for allow_rel, cap in sorted(OPT_DATA_MEMCPY_LEGACY_ALLOWLIST.items()):
