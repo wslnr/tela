@@ -448,11 +448,75 @@ class ReleaseGateGpuTest(unittest.TestCase):
             rc = rg._exec_guarded_command(marker, [sys.executable, "-c", "pass"])
         self.assertEqual(rc, 0)
         self.assertTrue(json.loads(marker.read_text(encoding="utf-8"))["exclusive_gpu"])
-
         with mock.patch.object(rg, "probe_competing_gpu_pids", side_effect=[[9999], []]):
             rc2 = rg._exec_guarded_command(marker, [sys.executable, "-c", "pass"])
         self.assertEqual(rc2, 0)
         self.assertFalse(json.loads(marker.read_text(encoding="utf-8"))["exclusive_gpu"])
+
+    def test_spark_and_a3_strict_fastpath_and_perf_warn_policy(self) -> None:
+        manifest = rg.load_and_resolve_manifest(self._make_manifest(create_files=True))
+        by_id = {s["id"]: s for s in rg.CASE_SPECS}
+
+        # Dense resident case keeps --strict-fastpath on and rejects spark_reblock/streamed_blocks warnings.
+        dense_plan = rg.build_case_commands(by_id["h3_ref2va_int8_spark_off"], manifest, Path("/fake/tela"), self.tmp)
+        self.assertIn("--strict-fastpath", dense_plan["commands"][0])
+        self.assertTrue(rg.evaluate_case_floors("h3_ref2va_int8_spark_off", {"perf_warns": ["cuda_graph=OFF(spark_reblock)"]}))
+        self.assertTrue(rg.evaluate_case_floors("h3_ref2va_int8_spark_off", {"perf_warns": ["cuda_graph=OFF(streamed_blocks)"]}))
+
+        # Spark-on cases omit --strict-fastpath on, allow spark_reblock, and fail on real fallbacks.
+        for cid in ("A1_h3_ref2va_crush_int8", "B1_h3_image_diner_16mp", "E1_mem_leak_and_request_replay", "h3_ref2va_int8_spark_on"):
+            plan = rg.build_case_commands(by_id[cid], manifest, Path("/fake/tela"), self.tmp)
+            for cmd in plan["commands"]:
+                self.assertNotIn("--strict-fastpath", cmd, f"{cid}: unexpected --strict-fastpath on spark-on case")
+            self.assertEqual(rg.evaluate_case_floors(cid, {"perf_warns": ["cuda_graph=OFF(spark_reblock)"]}), [])
+            for bad in (
+                "cuda_graph=OFF(capture_failed)",
+                "cuda_graph=OFF(low_vram)",
+                "cuda_graph=OFF(fallback)",
+                "cuda_graph=OFF(default_stream)",
+                "cuda_graph=OFF(no_staging)",
+                "cuda_graph=OFF(streamed_blocks)",
+            ):
+                self.assertTrue(rg.evaluate_case_floors(cid, {"perf_warns": [bad]}), f"{cid}: must reject {bad}")
+
+        # A3 omits --strict-fastpath on both passes, allows spark_reblock & streamed_blocks, rejects real fallbacks.
+        a3_plan = rg.build_case_commands(by_id["A3_h3_ugc_cara_quant_parity"], manifest, Path("/fake/tela"), self.tmp)
+        for cmd in a3_plan["commands"]:
+            self.assertNotIn("--strict-fastpath", cmd)
+        self.assertEqual(
+            rg.evaluate_case_floors(
+                "A3_h3_ugc_cara_quant_parity",
+                {"perf_warns": ["cuda_graph=OFF(spark_reblock); cuda_graph=OFF(streamed_blocks)"]},
+            ),
+            [],
+        )
+        for bad in ("cuda_graph=OFF(capture_failed)", "cuda_graph=OFF(low_vram)", "heap_parks=1 (vram)"):
+            self.assertTrue(rg.evaluate_case_floors("A3_h3_ugc_cara_quant_parity", {"perf_warns": [bad]}))
+
+        # RelayVSR cases dynamically resolve expected_frames from their -i input clip (never hardcoded 48).
+        seen_paths: list[Path] = []
+        orig_probe = rg._probe_video_frame_count
+        try:
+            rg._probe_video_frame_count = lambda p: (seen_paths.append(p), 73)[1]  # type: ignore[assignment]
+            for cid, slot in (
+                ("relayvsr_x2_short_audio", "relayvsr_clip_short_audio"),
+                ("relayvsr_x2_long_audio", "relayvsr_clip_long_audio"),
+                ("relayvsr_x2_tight_vram", "relayvsr_clip_short_audio"),
+            ):
+                self.assertIsNone(by_id[cid]["expected_frames"])
+                self.assertEqual(rg._resolve_expected_frames(by_id[cid], manifest), 73)
+                self.assertEqual(seen_paths[-1], manifest[slot])
+        finally:
+            rg._probe_video_frame_count = orig_probe
+
+
+        # Guard against non-canonical Ref2VA blurred-guide runs without Pika LoRA + knots.
+        for cid in ("h3_ref2va_int8_spark_off", "h3_ref2va_int8_spark_on", "h3_ref2va_int8_vae_int8", "h3_ref2va_bf16_canonical", "h3_int8_mixed_scale_dtype"):
+            spec = by_id[cid]
+            self.assertNotIn("none", spec["args"], f"{cid}: Ref2VA guide_crush must never run with --lora none")
+            self.assertIn("--knots", spec["args"], f"{cid}: Ref2VA guide_crush must include canonical Pika --knots")
+            self.assertEqual(spec["expected_frames"], 73, f"{cid}: canonical Scene 1 must be 73 frames")
+            self.assertIn("pika_lora", spec.get("optional_slots", ()), f"{cid}: must wire pika_lora")
 
 
 if __name__ == "__main__":

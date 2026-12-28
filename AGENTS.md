@@ -51,6 +51,15 @@ Applies to every public README, HuggingFace model or dataset card, `docs/` page,
 - **Show exact reproducible commands and clean tables:** Put real verbatim CLI commands and before/after metric tables front and center so a reader can verify results in one scan.
 - **Consistent visual presentation:** Match banner dimensions, badge style, and repo layout across `sfumato-ai/` repositories.
 
+## Canonical Renders & HuggingFace Assets (Zero-Invention Gate)
+
+Every health check, regression gate, quantization A/B test, benchmark, and showcase render in `tela` **MUST use exact verbatim canonical assets, prompts, LoRAs, knots, resolutions, frame counts, and seeds** from **[docs/calibration/canonical_scenes.md](docs/calibration/canonical_scenes.md)** (mirrored at [`https://huggingface.co/datasets/sfumato-ai/tela-showcase/tree/main/canonical`](https://huggingface.co/datasets/sfumato-ai/tela-showcase/tree/main/canonical)):
+
+- **Zero invention, zero partial recipes:** Never invent a prompt, ref, seed, shortened `--frames` count (e.g., never shorten 73f canonical scenes to `--frames 22`), or omit a scene's required LoRA/knots.
+- **Ref2VA blurred-guide scenes require Pika LoRA + knots:** Scene 1 (`2 · crush`, `guide-crush-3s.mp4`, seed `1489`) and Scene 2 (`3 · Night Car`, `drive-car-night-3s.mp4`, seed `1490`) **MUST ALWAYS** include `--lora pika_h3_flex_ref2va_v1_bf16.safetensors:1.0 --knots 1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0 --frames 73`. Never run them with `--lora none` (base Ref2VA without the Pika LoRA leaks guide-video blur/dots onto the subject).
+- **Default showcase quant:** Always pass both `--quant dit=int8 --quant text=int8` unless explicitly testing 4-bit quantization (omitting `text=int8` auto-picks INT4 when present on disk).
+- **Mandatory speech & photorealism format:** Any H3 prompt must preserve verbatim `<d>[Language] ... </d>` with `(S1)`, the 6-section H3 structure (`subject_definitions`, `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music`), and flat/overcast daylight with deep front-camera focus.
+
 ## Mandatory Visual Inspection Law (Zero-Lie Rule)
 
 Every agent touching a model, kernel, sampler, VAE, quantizer, or visual feature **MUST open and inspect the actual rendered frames itself** — never claim "clean", "works", or approve from metrics, subagent summaries, or zoomed-out contact sheets:
@@ -118,6 +127,8 @@ For multi-feature, multi-bug, or perf-wave requests, organize work into **Waves*
   - **Tier 3 — Pre-release gate (before any release tag):** Run `scripts/release_gate_gpu.py --manifest <manifest> --bin build/tela --tier release --compare-baseline <base.json>` across **all shipped families** and **ALL owned GPUs (`sm_86` RTX 3090, `sm_89` RTX 4090, `sm_120` RTX 5090, `sm_120a` RTX PRO 6000)** plus Windows MSVC (`cu128` + `cu134`) with fail-closed same-silicon timing/VRAM/RSS/video/audio ratchets.
   - **Push invariants down:** whenever a bug escapes to Tier 2/3, convert the invariant into a Tier 1 check (`style_scan`, `perf_lint`, CPU/L0 unit test, or `fuzz/corpus` seed) so it never needs real weights to catch again.
 - **Code & benchmark discipline:** Check prior art (`transformers`, `llama.cpp`, `vLLM`, `ComfyUI`, `diffusers`); read live callers first; add a general regression test per fix (`docs/CODING_STYLE.md` §6); keep all code portable across Linux GCC `-Wall -Wextra -Werror`, Windows MSVC `/W4`, and CUDA 12.8+ with no nested generic-lambda `constexpr` captures; apples-to-apples timings only.
+- **L0 GPU test fixture safety:** Never hand-compute raw `cudaMalloc` byte sizes for production structs in L0 GPU tests — allocate through production shape/allocator helpers and assert exact element/byte bounds before any kernel launch.
+- **Audit before bare-metal `compute-sanitizer`:** Any new L0 test constructing raw GPU fixtures must pass code audit on all device buffer sizes before running under `compute-sanitizer` on bare-metal GPUs (prevents `Xid 79` PCIe bus drops).
 
 ### SOTA Verification & Test Suite Matrix
 

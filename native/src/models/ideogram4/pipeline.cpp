@@ -12,8 +12,8 @@
 #include "engine/inpaint.h"
 #include "models/common/codec_retain.h"
 #include "models/common/sampler.h"
-#include "models/common/tokenizer.h"
-#include "models/common/vram.h"
+#include "text/tokenizer.h"
+#include "gpu/memory_plan.h"
 #include "models/ideogram4/config.h"
 #include "models/ideogram4/dit.h"
 #include "models/ideogram4/kernels/ops.h"
@@ -131,28 +131,12 @@ class Ideogram4Pipeline final : public engine::Pipeline {
   Ideogram4Pipeline() = default;
   ~Ideogram4Pipeline() noexcept override { release_vram_impl(); }
 
-  engine::ModelSpec spec() const override {
-    engine::ModelSpec ms;
-    ms.family = "ideogram4";
-    ms.total_blocks = arch_.num_layers;
-    ms.spatial_multiple = k_spatial_multiple;
-    ms.latent_channels = arch_.in_channels > 0 ? arch_.ae_channels() : 32;
-    ms.default_fps = 0.f;
-    ms.supports_video = false;
-    ms.supports_audio = false;
-    ms.requires_prompt = true;
-    ms.is_upscaler = false;
-    ms.supports_image = true;
-    ms.supports_controlnet = false;
-    ms.supports_dials = false;
-    ms.min_vram_bytes = k_min_vram_bytes;
-    return ms;
-  }
+  engine::ModelSpec spec() const override { return probe_model_spec(arch_); }
 
   engine::RenderMeta meta() const override {
     engine::RenderMeta m;
     m.family = "ideogram4";
-    m.model = ckpt_path_.empty() ? "ideogram4" : ckpt_path_.filename().string();
+    m.model = ckpt_path_.empty() ? "ideogram4" : parse::utf8_from_path(ckpt_path_.filename());
     m.quant = (target_format_ == linear::Format::int8) ? "int8" : "bf16";
     return m;
   }
@@ -214,7 +198,8 @@ class Ideogram4Pipeline final : public engine::Pipeline {
     auto dit_st = std::make_shared<const Safetensors>(plan.ckpt_path);
     const auto arch_opt = probe_arch(*dit_st);
     if (!arch_opt) {
-      throw parse::ValidationError(plan.ckpt_path.string() + ": not an Ideogram 4.6 checkpoint", "checkpoint");
+      throw parse::ValidationError(parse::utf8_from_path(plan.ckpt_path) + ": not an Ideogram 4.6 checkpoint",
+                                   "checkpoint");
     }
     plan.arch = *arch_opt;
     plan.target_format = resolve_weight_format(plan.arch, plan.opts);
@@ -227,7 +212,8 @@ class Ideogram4Pipeline final : public engine::Pipeline {
     {
       const Safetensors te_st(plan.te_path);
       if (!text_encoder::is_qwen3vl_checkpoint(te_st)) {
-        throw parse::ValidationError(plan.te_path.string() + ": not a Qwen3-VL checkpoint", "text-encoder");
+        throw parse::ValidationError(parse::utf8_from_path(plan.te_path) + ": not a Qwen3-VL checkpoint",
+                                     "text-encoder");
       }
       const text_encoder::Config te_cfg = text_encoder::Config::load(te_st);
       plan.te_cfg = te_cfg;
@@ -517,7 +503,8 @@ class Ideogram4Pipeline final : public engine::Pipeline {
           hb.avail_bytes = vram::sat_add(hb.avail_bytes, k_hyst);
         }
         const std::size_t usable_vram = stage_usable_bytes(Stage::text);
-        const vram::CodecRetain retain = vram::eval_codec_retention(extra_ram, hb, usable_vram, preload_aux_, false);
+        const vram::CodecRetain retain =
+            vram::eval_codec_retention(extra_ram, hb, usable_vram, text_need, preload_aux_, false);
         switch (retain) {
           case vram::CodecRetain::keep:
             degraded_reason_ = "";

@@ -57,6 +57,7 @@ DEFAULT_RATCHET_POLICY: dict[str, float] = {
 }
 
 CASE_ALLOWED_WARN_PREFIXES: dict[str, tuple[str, ...]] = {
+    "A3_h3_ugc_cara_quant_parity": ("cuda_graph=OFF(streamed_blocks)",),
     "C1_h3_tight_12g_streaming": ("cuda_graph=OFF(streamed_blocks)", "heap_parks=", "text_evictions="),
     "h3_ref2va_tight_ram_cgroup": ("text_evictions=", "heap_parks="),
     "h3_ref2va_ram_budget_24gb": ("text_evictions=", "heap_parks="),
@@ -70,7 +71,7 @@ _H3_REF2VA_BASE: tuple[str, ...] = (
 )
 _H3_IMAGE_BASE: tuple[str, ...] = (
     "--quant", "dit=w4a8", "--quant", "text=int8", "--lora", "none", "--image-vae", "auto",
-    "--spark", "on", "--size", "3552x4736", "--frames", "1", "--audio", "none", "--strict-fastpath", "on",
+    "--spark", "on", "--size", "3552x4736", "--frames", "1", "--audio", "none",
 )
 
 
@@ -151,7 +152,7 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         scene="Scene 1 · 2 · crush (Ref2VA, seed 1489)",
         required_slots=("h3_ckpt", "dama_sheet", "guide_crush", "prompt_01_crush"),
         optional_slots=("pika_lora",),
-        args=("--checkpoint", "{h3_ckpt}", *_H3_REF2VA_BASE, "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489", "--strict-fastpath", "on"),
+        args=("--checkpoint", "{h3_ckpt}", *_H3_REF2VA_BASE, "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
         opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
         quant="dit=int8,text=int8", lora_mode="fold", spark="on", decode_mode="off",
         save_request=True, audio_mode="none",
@@ -161,7 +162,7 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         scene="Scene 2 · 3 · Night Car (Ref2VA, seed 1490)",
         required_slots=("h3_ckpt", "dama_sheet", "guide_nightcar", "prompt_02_nightcar"),
         optional_slots=("pika_lora",),
-        args=("--checkpoint", "{h3_ckpt}", *_H3_REF2VA_BASE, "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_nightcar}", "--prompt", "@{prompt_02_nightcar}", "--seed", "1490", "--strict-fastpath", "on"),
+        args=("--checkpoint", "{h3_ckpt}", *_H3_REF2VA_BASE, "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_nightcar}", "--prompt", "@{prompt_02_nightcar}", "--seed", "1490"),
         opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
         quant="dit=int8,text=int8", lora_mode="fold", spark="on", decode_mode="off",
         save_request=True, audio_mode="none",
@@ -171,7 +172,7 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         scene="Scene 4 · Cara Bed Whisper (INT8 vs quantized DiT parity, seed 42)",
         required_slots=("h3_ckpt", "h3_ckpt_quant", "cara_face", "prompt_04_cara"),
         optional_slots=("pika_lora", "realism_lora"),
-        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--ref", "{cara_face}", "--ref-tokens", "full", "--prompt", "@{prompt_04_cara}", "--size", "736x1312", "--frames", "73", "--audio", "generate", "--seed", "42", "--strict-fastpath", "on"),
+        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--ref", "{cara_face}", "--ref-tokens", "full", "--prompt", "@{prompt_04_cara}", "--size", "736x1312", "--frames", "73", "--audio", "generate", "--seed", "42"),
         opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0:branch")), ("realism_lora", ("--lora", "{realism_lora}:1.0:branch"))),
         quant="dit=int8_vs_w4a8,text=int8", lora_mode="branch", spark="on", decode_mode="off",
         compare_mode="quant", save_request=True, quant_pair=True, audio_mode="none",
@@ -216,7 +217,7 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         scene="profile_mem 0 MiB VRAM leak + --request replay latent parity",
         required_slots=("h3_ckpt", "dama_sheet", "guide_crush", "prompt_01_crush"),
         optional_slots=("pika_lora",),
-        args=("--checkpoint", "{h3_ckpt}", *_H3_REF2VA_BASE, "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489", "--strict-fastpath", "on"),
+        args=("--checkpoint", "{h3_ckpt}", *_H3_REF2VA_BASE, "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
         opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
         quant="dit=int8,text=int8", lora_mode="fold", spark="on", decode_mode="off",
         save_request=True, replay_mem_check=True, audio_mode="none",
@@ -224,18 +225,20 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
     # --- Schema v2 Full-Decode + Mux & LoRA/Quant Parameter Matrix ---
     _spec(
         "h3_ref2va_int8_spark_off", family="h3", tiers=("quick", "release"),
-        scene="Scene 1 · 2 · crush full decode+mux (INT8, no LoRA, spark off)",
+        scene="Scene 1 · 2 · crush full decode+mux (INT8, canonical Pika LoRA + knots, spark off)",
         required_slots=("h3_ckpt", "dama_sheet", "guide_crush", "prompt_01_crush"),
-        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--lora", "none", "--size", "0.92mp", "--frames", "22", "--audio", "forced", "--spark", "off", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489", "--strict-fastpath", "on"),
-        quant="dit=int8,text=int8,vae-video-dec=bf16", lora_mode="none", spark="off", decode_mode="full_mux",
-        expected_frames=22, audio_mode="forced",
+        optional_slots=("pika_lora",),
+        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--size", "0.92mp", "--frames", "73", "--audio", "forced", "--spark", "off", "--knots", "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489", "--strict-fastpath", "on"),
+        opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
+        quant="dit=int8,text=int8,vae-video-dec=bf16", lora_mode="fold", spark="off", decode_mode="full_mux",
+        expected_frames=73, audio_mode="forced",
     ),
     _spec(
         "h3_ref2va_int8_spark_on", family="h3", tiers=("quick", "release"),
         scene="Scene 1 · 2 · crush full decode+mux (INT8, fold LoRA, spark on)",
         required_slots=("h3_ckpt", "dama_sheet", "guide_crush", "prompt_01_crush"),
         optional_slots=("pika_lora",),
-        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--size", "0.92mp", "--frames", "73", "--audio", "forced", "--spark", "on", "--knots", "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489", "--strict-fastpath", "on"),
+        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--size", "0.92mp", "--frames", "73", "--audio", "forced", "--spark", "on", "--knots", "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
         opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
         quant="dit=int8,text=int8,vae-video-dec=bf16", lora_mode="fold", spark="on", decode_mode="full_mux",
         expected_frames=73, audio_mode="forced",
@@ -245,28 +248,30 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         scene="Scene 4 · Cara Bed Whisper full decode+mux (INT8, branch LoRA, spark on)",
         required_slots=("h3_ckpt", "cara_face", "prompt_04_cara", "pika_lora"),
         optional_slots=("realism_lora",),
-        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--lora", "{pika_lora}:1.0:branch", "--ref", "{cara_face}", "--ref-tokens", "full", "--prompt", "@{prompt_04_cara}", "--size", "736x1312", "--frames", "73", "--audio", "generate", "--spark", "on", "--seed", "42", "--strict-fastpath", "on"),
+        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--lora", "{pika_lora}:1.0:branch", "--ref", "{cara_face}", "--ref-tokens", "full", "--prompt", "@{prompt_04_cara}", "--size", "736x1312", "--frames", "73", "--audio", "generate", "--spark", "on", "--seed", "42"),
         opt_args=(("realism_lora", ("--lora", "{realism_lora}:1.0:branch")),),
         quant="dit=int8,text=int8,vae-video-dec=bf16", lora_mode="branch", spark="on", decode_mode="full_mux",
         expected_frames=73, audio_mode="generate",
     ),
     _spec(
         "h3_ref2va_int8_vae_int8", family="h3", tiers=("release",),
-        scene="Scene 1 · 2 · crush full decode+mux (INT8 DiT + INT8 video VAE decoder)",
+        scene="Scene 1 · 2 · crush full decode+mux (INT8 DiT + INT8 video VAE decoder, canonical Pika LoRA + knots)",
         required_slots=("h3_ckpt", "dama_sheet", "guide_crush", "prompt_01_crush"),
         optional_slots=("pika_lora",),
-        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--quant", "vae-video-dec=int8", "--size", "0.92mp", "--frames", "22", "--audio", "forced", "--spark", "on", "--spark-min-rows", "0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
+        args=("--checkpoint", "{h3_ckpt}", "--quant", "dit=int8", "--quant", "text=int8", "--quant", "vae-video-dec=int8", "--size", "0.92mp", "--frames", "73", "--audio", "forced", "--spark", "on", "--knots", "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
         opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
         quant="dit=int8,text=int8,vae-video-dec=int8", lora_mode="fold", spark="on", decode_mode="full_mux",
-        expected_frames=22, audio_mode="forced",
+        expected_frames=73, audio_mode="forced",
     ),
     _spec(
         "h3_ref2va_bf16_canonical", family="h3", tiers=("release",),
-        scene="Scene 1 · 2 · crush full decode+mux (BF16 DiT, no LoRA, spark on)",
+        scene="Scene 1 · 2 · crush full decode+mux (BF16 DiT, canonical Pika LoRA + knots, spark on)",
         required_slots=("h3_ckpt_bf16", "dama_sheet", "guide_crush", "prompt_01_crush"),
-        args=("--checkpoint", "{h3_ckpt_bf16}", "--quant", "dit=bf16", "--quant", "text=int8", "--lora", "none", "--size", "0.92mp", "--frames", "22", "--audio", "forced", "--spark", "on", "--spark-min-rows", "0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
-        quant="dit=bf16,text=int8,vae-video-dec=bf16", lora_mode="none", spark="on", decode_mode="full_mux",
-        min_vram_gib=24, resident_min_vram_gib=48, expected_frames=22, audio_mode="forced",
+        optional_slots=("pika_lora",),
+        args=("--checkpoint", "{h3_ckpt_bf16}", "--quant", "dit=bf16", "--quant", "text=int8", "--size", "0.92mp", "--frames", "73", "--audio", "forced", "--spark", "on", "--knots", "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
+        opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
+        quant="dit=bf16,text=int8,vae-video-dec=bf16", lora_mode="fold", spark="on", decode_mode="full_mux",
+        min_vram_gib=24, resident_min_vram_gib=48, expected_frames=73, audio_mode="forced",
     ),
     _spec(
         "h3_fl2va_w4a8_turbo8", family="h3", tiers=("quick", "release"),
@@ -280,11 +285,13 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
     ),
     _spec(
         "h3_int8_mixed_scale_dtype", family="h3", tiers=("release",),
-        scene="Scene 1 · mixed-scale-dtype INT8 checkpoint loader parity (gates #525)",
+        scene="Scene 1 · mixed-scale-dtype INT8 checkpoint loader parity (gates #525, canonical Pika LoRA + knots)",
         required_slots=("h3_ckpt_mixed_scale", "dama_sheet", "guide_crush", "prompt_01_crush"),
-        args=("--checkpoint", "{h3_ckpt_mixed_scale}", "--quant", "dit=int8", "--quant", "text=int8", "--lora", "none", "--size", "0.57mp", "--frames", "22", "--audio", "forced", "--spark", "on", "--spark-min-rows", "0", "--ref", "{dama_sheet}:0.57mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
-        quant="dit=int8(mixed_scale),text=int8", lora_mode="none", spark="on", decode_mode="full_mux",
-        expected_frames=22, audio_mode="forced", xfail_until_wave=2,
+        optional_slots=("pika_lora",),
+        args=("--checkpoint", "{h3_ckpt_mixed_scale}", "--quant", "dit=int8", "--quant", "text=int8", "--size", "0.92mp", "--frames", "73", "--audio", "forced", "--spark", "on", "--knots", "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0", "--ref", "{dama_sheet}:0.92mp", "--ref", "{guide_crush}", "--prompt", "@{prompt_01_crush}", "--seed", "1489"),
+        opt_args=(("pika_lora", ("--lora", "{pika_lora}:1.0")),),
+        quant="dit=int8(mixed_scale),text=int8", lora_mode="fold", spark="on", decode_mode="full_mux",
+        expected_frames=73, audio_mode="forced", xfail_until_wave=2,
     ),
     _spec(
         "h3_ref2va_tight_ram_cgroup", family="h3", tiers=("release",),
@@ -358,7 +365,7 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         required_slots=("relayvsr_clip_short_audio",),
         args=("-i", "{relayvsr_clip_short_audio}", "--upscaler", "relayvsr:quant=int8", "--seed", "42"),
         quant="upscaler=int8", lora_mode="none", spark="n/a", decode_mode="full_mux",
-        min_vram_gib=8, resident_min_vram_gib=12, expected_frames=48, audio_mode="forced", xfail_until_wave=2,
+        min_vram_gib=8, resident_min_vram_gib=12, expected_frames=None, audio_mode="forced", xfail_until_wave=2,
     ),
     _spec(
         "relayvsr_x2_long_audio", family="relayvsr", tiers=("release",),
@@ -366,7 +373,7 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         required_slots=("relayvsr_clip_long_audio",),
         args=("-i", "{relayvsr_clip_long_audio}", "--upscaler", "relayvsr:quant=int8", "--seed", "42"),
         quant="upscaler=int8", lora_mode="none", spark="n/a", decode_mode="full_mux",
-        min_vram_gib=8, resident_min_vram_gib=12, expected_frames=48, audio_mode="forced",
+        min_vram_gib=8, resident_min_vram_gib=12, expected_frames=None, audio_mode="forced",
     ),
     _spec(
         "relayvsr_x2_tight_vram", family="relayvsr", tiers=("release",),
@@ -374,7 +381,7 @@ CASE_SPECS: tuple[dict[str, Any], ...] = (
         required_slots=("relayvsr_clip_short_audio",),
         args=("-i", "{relayvsr_clip_short_audio}", "--upscaler", "relayvsr:quant=int8", "--vram-budget", "8gb", "--seed", "42"),
         quant="upscaler=int8", lora_mode="none", spark="n/a", vram_budget="8gb", decode_mode="full_mux",
-        min_vram_gib=8, resident_min_vram_gib=12, expected_frames=48, audio_mode="forced", xfail_until_wave=2,
+        min_vram_gib=8, resident_min_vram_gib=12, expected_frames=None, audio_mode="forced", xfail_until_wave=2,
     ),
     _spec(
         "seedvr2_x2_canonical", family="seedvr2", tiers=("release",),
@@ -829,6 +836,47 @@ def compute_frame_metrics_rgb24(
     return out
 
 
+def _probe_video_frame_count(media_path: Path) -> int | None:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not media_path.is_file():
+        return None
+    proc = subprocess.run(
+        [
+            ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0",
+            "-show_entries", "stream=nb_read_frames", "-of", "json", str(media_path),
+        ],
+        capture_output=True, text=True, timeout=60.0, check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        streams = (json.loads(proc.stdout) or {}).get("streams") or []
+    except json.JSONDecodeError:
+        return None
+    if not streams:
+        return None
+    raw = str(streams[0].get("nb_read_frames", ""))
+    return int(raw) if raw.isdigit() else None
+
+
+def _resolve_expected_frames(spec: dict[str, Any], manifest: dict[str, Any]) -> int | None:
+    exp = spec.get("expected_frames")
+    if exp is not None:
+        return int(exp)
+    args = spec.get("args") or ()
+    for i, tok in enumerate(args):
+        if tok == "-i" and i + 1 < len(args):
+            m = re.fullmatch(r"\{([A-Za-z0-9_]+)\}", str(args[i + 1]))
+            if m:
+                slot = m.group(1)
+                p = manifest.get(slot)
+                if p is None and isinstance(manifest.get("assets"), dict):
+                    p = manifest["assets"].get(slot)
+                if p is not None:
+                    return _probe_video_frame_count(Path(p))
+    return None
+
+
 def probe_media_integrity(
     media_path: Path,
     *,
@@ -995,6 +1043,18 @@ def parse_perf_lines(stderr_text: str) -> dict[str, Any]:
     return {"records": records, "perf_warns": warns}
 
 
+_CASE_SPECS_BY_ID: dict[str, dict[str, Any]] = {spec["id"]: spec for spec in CASE_SPECS}
+
+
+def allowed_warn_prefixes_for_case(case_id: str) -> tuple[str, ...]:
+    prefixes = list(CASE_ALLOWED_WARN_PREFIXES.get(case_id, ()))
+    spec = _CASE_SPECS_BY_ID.get(case_id)
+    spark = str((spec or {}).get("params", {}).get("spark", ""))
+    if (spark == "on" or spark.startswith("split:")) and "cuda_graph=OFF(spark_reblock)" not in prefixes:
+        prefixes.append("cuda_graph=OFF(spark_reblock)")
+    return tuple(prefixes)
+
+
 def filter_unexpected_perf_warns(warns: list[str], allowed_prefixes: tuple[str, ...] = ()) -> list[str]:
     return [
         item
@@ -1011,7 +1071,7 @@ def evaluate_case_floors(case_id: str, metrics: dict[str, Any], policy: dict[str
     failures: list[str] = []
     if metrics.get("exclusive_gpu") is False:
         failures.append(f"{case_id}: GPU was NOT exclusive (competing compute PIDs contaminated timing/VRAM)")
-    allowed_prefixes = CASE_ALLOWED_WARN_PREFIXES.get(case_id, ())
+    allowed_prefixes = allowed_warn_prefixes_for_case(case_id)
     if unexpected := filter_unexpected_perf_warns(metrics.get("perf_warns") or [], allowed_prefixes):
         failures.append(f"{case_id}: unexpected [tela:perf:warn]: {unexpected}")
     if "heap_parks" in metrics and not any(p.startswith("heap_parks=") for p in allowed_prefixes):
@@ -1364,7 +1424,7 @@ def build_case_commands(
         qc = [
             str(tela_bin), "render", *models_args, "--checkpoint", str(q_ckpt),
             "--quant", f"dit={dit_q}", "--quant", "text=int8", "--request", str(out_req),
-            *opt_resolved, "--strict-fastpath", "on", "-o", str(q_lat),
+            *opt_resolved, "-o", str(q_lat),
         ]
         commands.append(_wrap_guard(qc, guard_cmd))
         plan["quant_latent_path"] = q_lat
@@ -1373,7 +1433,7 @@ def build_case_commands(
         r_lat = work_dir / f"{cid}_replay_latent.safetensors"
         inner_replay = [
             str(tela_bin), "render", *models_args, "--checkpoint", str(manifest["h3_ckpt"]),
-            "--quant", "dit=int8", "--spark", "on", *opt_resolved, "--strict-fastpath", "on",
+            "--quant", "dit=int8", "--spark", "on", *opt_resolved,
             "--request", str(out_req), "-o", str(r_lat),
         ]
         if sys.platform.startswith("linux"):
@@ -1536,7 +1596,7 @@ def run_case(
     if media_p := plan.get("media_path"):
         media_info = probe_media_integrity(
             Path(media_p),
-            expected_frames=spec.get("expected_frames"),
+            expected_frames=_resolve_expected_frames(spec, manifest),
             fps=float(spec.get("fps", 24.0)),
             audio_mode=str(spec.get("audio_mode", "none")),
         )
