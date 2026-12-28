@@ -256,7 +256,7 @@ void verify_host_fit(std::size_t need_bytes, std::string_view label, const os::H
                      std::optional<std::size_t> cgroup_avail_bytes, std::size_t process_rss_bytes) {
   if (need_bytes == 0 || mem.total_bytes == 0) return;
   Snapshot snap = make_host_snapshot(mem, budget_cap_bytes, cgroup_avail_bytes, process_rss_bytes);
-  const std::size_t eff_avail = mem.effective_available_bytes(), reserve = snap.limits.front().account.floor_bytes;
+  const std::size_t eff_avail = mem.effective_available_bytes();
   if (live_snapshot) {
     for (Limit& lim : snap.limits) {
       const auto it = std::ranges::find(live_snapshot->limits, lim.resource, &Limit::resource);
@@ -270,6 +270,13 @@ void verify_host_fit(std::size_t need_bytes, std::string_view label, const os::H
         lim.account.cap_bytes = lim.account.cap_bytes ? std::min(*lim.account.cap_bytes, *it->account.cap_bytes) : it->account.cap_bytes;
     }
   }
+  // Allocation admission protects half of each live memory scope, rather than subtracting
+  // the full total-RAM reserve when the machine is already under host-memory pressure.
+  // Keep make_host_snapshot()/tier planning unchanged; this cap is specific to this fit gate.
+  for (Limit& lim : snap.limits)
+    lim.account.floor_bytes = std::min(lim.account.floor_bytes, lim.account.free_bytes / 2);
+  const std::size_t reserve = snap.limits.front().account.floor_bytes;
+
   std::vector<PhaseCost> costs;
   costs.reserve(snap.limits.size());
   for (std::size_t i = 0; i < snap.limits.size(); ++i)
