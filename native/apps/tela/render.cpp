@@ -693,8 +693,7 @@ void run_clips(const RenderCli& cli) {
   const std::optional<engine::ModelSpec> live_up_spec = engine::active_upscaler_spec(engine.handle);
   const fs::path remux_src = dub_source_video(cli.spec.options);
   const bool can_stream_source =
-      live_spec.supports_streaming_source && !is_image_out && !is_latent_out && !is_frames_out &&
-      has_single_video_guide;
+      live_spec.supports_streaming_source && !is_image_out && !is_latent_out && !is_frames_out && has_single_video_guide;
   tela_output_spec init_spec{};
   tela_get_output_spec(engine.handle, &init_spec);
   const double model_fps = init_spec.fps > 0.f ? double(init_spec.fps) : 24.0;
