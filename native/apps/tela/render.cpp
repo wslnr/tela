@@ -694,6 +694,10 @@ void run_clips(const RenderCli& cli) {
   const fs::path remux_src = dub_source_video(cli.spec.options);
   const bool can_stream_source =
       live_spec.supports_streaming_source && !is_image_out && !is_latent_out && !is_frames_out && has_single_video_guide;
+  const bool can_stream_sink =
+      (live_up_spec ? live_up_spec->supports_streaming_sink : live_spec.supports_streaming_sink) &&
+      !is_image_out && !is_latent_out && !is_frames_out && remux_src.empty();
+
   tela_output_spec init_spec{};
   tela_get_output_spec(engine.handle, &init_spec);
   const double model_fps = init_spec.fps > 0.f ? double(init_spec.fps) : 24.0;
@@ -703,10 +707,6 @@ void run_clips(const RenderCli& cli) {
                              : resolve_frames_for_fps(cli.spec, model_fps);
   if (is_image_out && eff_frames > 1)
     throw std::runtime_error("image output " + parse::utf8_from_path(cli.output) + " requires --frames 1");
-  const bool can_stream_sink =
-      (live_up_spec ? live_up_spec->supports_streaming_sink : live_spec.supports_streaming_sink) &&
-      !is_image_out && !is_latent_out && !is_frames_out && remux_src.empty() && eff_frames != 1 && !image_only_model &&
-      live_spec.supports_video;
 
   LoadedRefs init = init_fut.get();
   std::future<void> pending_write;
@@ -793,7 +793,7 @@ void run_clips(const RenderCli& cli) {
       };
 
       std::unique_ptr<DeferredCliVideoSink> stream_sink;
-      if (can_stream_sink) {
+      if (can_stream_sink && eff_frames != 1 && !image_only_model && live_spec.supports_video) {
         flush_write();
         stream_sink = std::make_unique<DeferredCliVideoSink>();
         stream_sink->reserve_fn = [&](int w, int h, int f) {
