@@ -25,7 +25,7 @@ extern "C" {
 #endif
 
 #ifndef TELA_VERSION
-#  define TELA_VERSION "0.6.1"
+#  define TELA_VERSION "0.5.26"
 #endif
 #define TELA_ABI_VERSION 5u
 
